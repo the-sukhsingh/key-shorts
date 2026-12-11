@@ -2551,11 +2551,11 @@ std::wstring LongDateText() {
 void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active, bool onGlass = false) {
     int cx = (r.left + r.right) / 2;
     int cy = (r.top + r.bottom) / 2;
-    auto SS = [](int v) { return theme::S((v * 2) / 3); };
+    auto SS = [](int v) { return theme::S((v * 4) / 5); };
     // On the frosted pill the glyphs flip dark-on-light for contrast.
-    COLORREF ink = onGlass ? (active ? RGB(0x1A, 0x1A, 0x1A) : RGB(0x5F, 0x5F, 0x63))
+    COLORREF ink = onGlass ? (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0xB5, 0xB5, 0xB5))
                            : (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0x99, 0x99, 0x99));
-    COLORREF knock = onGlass ? RGB(0xCF, 0xD4, 0xDE) : RGB(0x16, 0x16, 0x16);
+    COLORREF knock = onGlass ? RGB(0x33, 0x33, 0x38) : RGB(0x16, 0x16, 0x16);
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     auto pt = [](int x, int y) {
@@ -2661,15 +2661,15 @@ void DrawChrome(HDC dc, int width) {
         {SCR_TIMER, A_Tab, SCR_TIMER},
         {99, A_NavMenu, 0},
     };
-    int btnW = S(26), btnH = S(26), gap = S(2);
-    int clusterW = btnW * 4 + gap * 3 + S(6);
-    RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(6)};
+    int btnW = S(22), btnH = S(22), gap = S(2);
+    int clusterW = btnW * 4 + gap * 3 + S(4);
+    RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(4)};
     // Frosted pill: no border/highlight — PresentFrame blends this fill
     // toward translucent white and DWM blurs the backdrop behind it.
     theme::FillRound(dc, cluster, (cluster.bottom - cluster.top) / 2, RGB(0x2E, 0x2E, 0x33));
     for (int i = 0; i < 4; ++i) {
-        int bx = cluster.left + S(3) + i * (btnW + gap);
-        RECT btn{bx, cluster.top + S(3), bx + btnW, cluster.bottom - S(3)};
+        int bx = cluster.left + S(2) + i * (btnW + gap);
+        RECT btn{bx, cluster.top + S(2), bx + btnW, cluster.bottom - S(2)};
         if (kCluster[i].screen >= 0 && kCluster[i].screen < kScreenCount) {
             g_notch.tabRects[kCluster[i].screen] = btn;
         }
@@ -2686,7 +2686,7 @@ void DrawChrome(HDC dc, int width) {
     }
     // Top-right: battery + gear (Settings).
     int gearSize = S(24);
-    RECT gear{width - pad - gearSize, S(7), width - pad, S(7) + gearSize};
+    RECT gear{width - pad - gearSize, S(4), width - pad, S(4) + gearSize};
     g_notch.tabRects[SCR_SETTINGS] = gear;
     {
         bool hot = ActionHot(A_GearMenu, SCR_SETTINGS);
@@ -4183,7 +4183,7 @@ void PresentFrame(int w, int h) {
     // Frosted tabs pill: blur the notch panel rendered underneath (no
     // chrome), tint it, and composite it UNDER the icons — fully opaque,
     // so nothing behind the notch ever shows through the pill.
-    RECT glassCluster{S(18), S(3), S(18) + S(26) * 4 + S(2) * 3 + S(6), S(3) + S(26) + S(6)};
+    RECT glassCluster{S(18), S(3), S(18) + S(22) * 4 + S(2) * 3 + S(4), S(3) + S(22) + S(4)};
     bool hasGlass = g_notch.expanded && !g_notch.settings.light;
     if (hasGlass) {
         static HDC tmpDC = nullptr;
@@ -4294,10 +4294,10 @@ void PresentFrame(int w, int h) {
             }
             // Redraw the cluster icons sharp on top of the frosted glass.
             static const int kScreens[4] = {SCR_HOME, SCR_CLIP, SCR_TIMER, 99};
-            int btnW2 = S(26), btnH2 = S(26), gap2 = S(2);
+            int btnW2 = S(22), btnH2 = S(22), gap2 = S(2);
             for (int i = 0; i < 4; ++i) {
-                int bx = offsetX + S(18) + S(3) + i * (btnW2 + gap2);
-                RECT btn{bx, S(6), bx + btnW2, S(6) + btnH2};
+                int bx = offsetX + S(18) + S(2) + i * (btnW2 + gap2);
+                RECT btn{bx, S(5), bx + btnW2, S(5) + btnH2};
                 bool act = false;
                 if (i == 0) act = g_notch.screen == SCR_HOME && g_notch.homeView == 0;
                 else if (i == 3) act = g_notch.screen == SCR_HOME && g_notch.homeView == 1;
