@@ -33,6 +33,7 @@ struct Rule {
 struct Config {
     bool enabled = true;
     bool runAtStartup = false;
+    int notchPositionPermille = 500; // 0..1000 across the primary monitor
     std::vector<Rule> rules;
 
     bool Load();

@@ -1,6 +1,7 @@
 #include "config.h"
 #include "util.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace {
@@ -114,6 +115,10 @@ bool Config::Load() {
         } else {
             if (key == L"enabled") enabled = ParseBool(value, enabled);
             else if (key == L"run_at_startup") runAtStartup = ParseBool(value, runAtStartup);
+            else if (key == L"notch_position") {
+                int permille = ParseInt(value, notchPositionPermille);
+                notchPositionPermille = std::max(0, std::min(1000, permille));
+            }
         }
     }
     return true;
@@ -126,6 +131,7 @@ bool Config::Save() const {
     out += L"version=1\r\n";
     out += L"enabled=" + BoolText(enabled) + L"\r\n";
     out += L"run_at_startup=" + BoolText(runAtStartup) + L"\r\n";
+    out += L"notch_position=" + std::to_wstring(notchPositionPermille) + L"\r\n";
 
     for (const Rule& rule : rules) {
         out += L"\r\n[rule]\r\n";
