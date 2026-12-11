@@ -164,6 +164,7 @@ enum ActionKind {
     A_CopyAgentPrompt,
     A_ClipFilter,
     A_ClipSearch,
+    A_ClipSearchClear,
     A_ClipAddText,
     A_FocusPreset,
     A_VolCapture,
@@ -3195,25 +3196,41 @@ void PaintTimer(HDC dc, int width, int height) {
 void PaintClipboard(HDC dc, int width, int height) {
     int pad = S(18);
     int bottom = height - S(14);
-    // Header: title (with a quiet item count) left, search pill and
-    // ghost icon buttons right.
-    DrawNotchLabel(dc, L"Clipboard", RECT{pad, S(46), pad + S(150), S(78)}, SerifFont(), g_notch.cText, 0);
+    // Header: title + count chip left; left-aligned search pill (icon at
+    // its left edge, clear button appears with a query) and uniform ghost
+    // icon buttons right, all on one baseline.
+    DrawNotchLabel(dc, L"Clipboard", RECT{pad, S(46), pad + S(120), S(78)}, SerifFont(), g_notch.cText, 0);
     if (!g_notch.clips.empty()) {
-        DrawNotchLabel(dc, std::to_wstring(g_notch.clips.size()) + L" items",
-                       RECT{pad + S(104), S(54), pad + S(158), S(74)},
-                       g_notch.calmMeta, g_notch.cMuted, 0);
+        std::wstring cnt = std::to_wstring(g_notch.clips.size());
+        SIZE csz = theme::MeasureText(dc, cnt, g_notch.calmMeta);
+        int chipW = S(csz.cx) + S(18);
+        RECT chip{pad + S(106), S(54), pad + S(106) + chipW, S(54) + S(18)};
+        theme::FillRound(dc, chip, S(9), g_notch.cRaised);
+        DrawNotchLabel(dc, cnt, chip, g_notch.calmMeta, g_notch.cSecondary, 1);
     }
-    int iconBtn = S(28);
+    int iconBtn = S(30);
     RECT clearBtn{width - pad - iconBtn, S(48), width - pad, S(48) + iconBtn};
-    RECT addBtn{clearBtn.left - S(4) - iconBtn, S(48), clearBtn.left - S(4), S(48) + iconBtn};
-    RECT filesBtn{addBtn.left - S(4) - iconBtn, S(48), addBtn.left - S(4), S(48) + iconBtn};
-    RECT search{pad + S(158), S(49), filesBtn.left - S(12), S(49) + S(26)};
-    if (search.right < search.left + S(80)) search.left = pad + S(120);
-    theme::FillRound(dc, search, S(13), g_notch.cRaised);
-    std::wstring searchText = g_notch.clipSearch.empty() ? L"Search" : g_notch.clipSearch;
-    DrawNotchLabel(dc, search.left <= pad + S(120) ? searchText : L"\x2315 " + searchText, search,
-                   g_notch.calmBody, g_notch.clipSearch.empty() ? g_notch.cMuted : g_notch.cText, 1);
+    RECT addBtn{clearBtn.left - S(6) - iconBtn, S(48), clearBtn.left - S(6), S(48) + iconBtn};
+    RECT filesBtn{addBtn.left - S(6) - iconBtn, S(48), addBtn.left - S(6), S(48) + iconBtn};
+    RECT search{pad + S(168), S(48), filesBtn.left - S(12), S(48) + S(30)};
+    if (search.right < search.left + S(90)) search.left = pad + S(140);
+    theme::FillRound(dc, search, S(15),
+                       ActionHot(A_ClipSearch, 0) ? g_notch.cRaisedHover : g_notch.cRaised);
+    DrawNotchLabel(dc, L"\x2315", RECT{search.left + S(7), search.top, search.left + S(27), search.bottom},
+                   g_notch.calmBody, g_notch.cMuted, 1);
+    bool hasQuery = !g_notch.clipSearch.empty();
+    int textRight = hasQuery ? search.right - S(28) : search.right - S(10);
+    DrawNotchLabel(dc, hasQuery ? g_notch.clipSearch : L"Search",
+                   RECT{search.left + S(28), search.top, textRight, search.bottom},
+                   g_notch.calmBody, hasQuery ? g_notch.cText : g_notch.cMuted, 0);
     RegAction(search, A_ClipSearch, 0);
+    if (hasQuery) {
+        RECT clearSearch{search.right - S(26), search.top + S(4), search.right - S(4), search.bottom - S(4)};
+        bool ch = ActionHot(A_ClipSearchClear, 0);
+        DrawNotchLabel(dc, L"\xD7", clearSearch, g_notch.calmBodyBold,
+                       ch ? RGB(0xF0, 0x6A, 0x6A) : g_notch.cMuted, 1);
+        RegAction(clearSearch, A_ClipSearchClear, 0);
+    }
     struct Ghost { const wchar_t* glyph; RECT rc; int kind; int param; COLORREF hotColor; };
     const Ghost ghosts[3] = {
         {L"\x2197", filesBtn, A_Tab, SCR_FILES, g_notch.cText},
@@ -3222,8 +3239,8 @@ void PaintClipboard(HDC dc, int width, int height) {
     };
     for (auto& gh : ghosts) {
         bool hot = ActionHot(gh.kind, gh.param);
-        if (hot) theme::FillRound(dc, gh.rc, S(8), g_notch.cRaisedHover);
-        DrawNotchLabel(dc, gh.glyph, gh.rc, g_notch.calmBody,
+        if (hot) theme::FillRound(dc, gh.rc, S(9), g_notch.cRaisedHover);
+        DrawNotchLabel(dc, gh.glyph, gh.rc, g_notch.calmBodyBold,
                        hot ? gh.hotColor : g_notch.cSecondary, 1);
         RegAction(gh.rc, gh.kind, gh.param);
     }
@@ -3274,6 +3291,17 @@ void PaintClipboard(HDC dc, int width, int height) {
                        g_notch.calmMeta, on ? RGB(0x6A, 0x6A, 0x70) : g_notch.cMuted, 0);
         RegAction(seg, A_ClipFilter, kFilters[i].f);
         fx += segWs[i];
+    }
+    {
+        // Quiet hint in the segmented row's empty right side.
+        std::wstring hint = L"Click a clip to copy";
+        SIZE hsz = theme::MeasureText(dc, hint, g_notch.calmMeta);
+        int hintW = S(hsz.cx) + S(8);
+        int hintX = width - pad - hintW;
+        if (hintX > pad + segTotal + S(16)) {
+            DrawNotchLabel(dc, hint, RECT{hintX, segY, width - pad, segY + segH},
+                           g_notch.calmMeta, g_notch.cMuted, 2);
+        }
     }
     int hairY = segY + segH + S(10);
     theme::FillSolid(dc, RECT{pad, hairY, width - pad, hairY + 1}, g_notch.cHairline);
@@ -5432,6 +5460,11 @@ void HandleAction(int index) {
     case A_ClipSearch:
         ShowNotchInput(IN_CLIP_SEARCH, L"Search clipboard", g_notch.clipSearch.c_str());
         return;
+    case A_ClipSearchClear:
+        g_notch.clipSearch.clear();
+        g_notch.clipScroll = 0;
+        g_notch.clipPreview = -1;
+        break;
     case A_ClipAddText:
         ShowNotchInput(IN_CLIP_TEXT, L"Add text to clipboard history", L"");
         return;
