@@ -17,7 +17,6 @@
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
-#include <dwmapi.h>
 
 template <typename T>
 struct ComPtr {
@@ -479,6 +478,7 @@ struct Notch {
 };
 
 Notch g_notch;
+bool g_suppressChrome = false; // true during the no-chrome panel render for glass blur
 
 #if defined(_MSC_VER)
 using SessionManager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
@@ -2548,12 +2548,14 @@ std::wstring LongDateText() {
 
 // Cluster icons: filled pictograms in a dark pill (reference style).
 // Active = white fill, inactive = gray fill; details knocked out dark.
-void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active) {
+void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active, bool onGlass = false) {
     int cx = (r.left + r.right) / 2;
     int cy = (r.top + r.bottom) / 2;
     auto SS = [](int v) { return theme::S((v * 2) / 3); };
-    COLORREF ink = active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0x99, 0x99, 0x99);
-    COLORREF knock = RGB(0x16, 0x16, 0x16);
+    // On the frosted pill the glyphs flip dark-on-light for contrast.
+    COLORREF ink = onGlass ? (active ? RGB(0x1A, 0x1A, 0x1A) : RGB(0x5F, 0x5F, 0x63))
+                           : (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0x99, 0x99, 0x99));
+    COLORREF knock = onGlass ? RGB(0xCF, 0xD4, 0xDE) : RGB(0x16, 0x16, 0x16);
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     auto pt = [](int x, int y) {
@@ -4116,7 +4118,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         paintScreen(memory, g_notch.screen);
     }
 
-    if (g_notch.expanded && f >= 0.55) {
+    if (g_notch.expanded && f >= 0.55 && !g_suppressChrome) {
         DrawChrome(memory, rc.right);
     }
 
@@ -4178,36 +4180,144 @@ void PresentFrame(int w, int h) {
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
 
-    // Frosted tabs pill: lighten toward white and drop alpha inside the
-    // cluster's rounded rect so DWM blur-behind frosts the backdrop.
+    // Frosted tabs pill: blur the notch panel rendered underneath (no
+    // chrome), tint it, and composite it UNDER the icons — fully opaque,
+    // so nothing behind the notch ever shows through the pill.
     RECT glassCluster{S(18), S(3), S(18) + S(30) * 4 + S(3) * 3 + S(6), S(3) + S(30) + S(6)};
     bool hasGlass = g_notch.expanded && !g_notch.settings.light;
     if (hasGlass) {
-        auto inRound = [](int px, int py, const RECT& rc, int rad) {
-            if (px < rc.left || px >= rc.right || py < rc.top || py >= rc.bottom) return false;
-            int cxL = rc.left + rad, cxR = rc.right - rad;
-            int cyT = rc.top + rad, cyB = rc.bottom - rad;
-            int ccx = px < cxL ? cxL : (px >= cxR ? cxR : px);
-            int ccy = py < cyT ? cyT : (py >= cyB ? cyB : py);
-            int dx = px - ccx, dy = py - ccy;
-            return dx * dx + dy * dy <= rad * rad;
-        };
-        int clusterRad = (glassCluster.bottom - glassCluster.top) / 2;
-        BYTE* gbits = static_cast<BYTE*>(g_notch.dibBits);
-        int gstride = winW * 4;
-        for (int yy = glassCluster.top; yy < glassCluster.bottom && yy < h; ++yy) {
-            BYTE* row = gbits + static_cast<size_t>(yy) * static_cast<size_t>(gstride);
-            for (int xx = glassCluster.left; xx < glassCluster.right && xx < w; ++xx) {
-                if (!inRound(xx, yy, glassCluster, clusterRad)) continue;
-                BYTE* px = row + static_cast<size_t>(offsetX + xx) * 4;
-                if (px[3] == 0) continue;
-                px[0] = static_cast<BYTE>(px[0] * 0.86 + 255 * 0.14);
-                px[1] = static_cast<BYTE>(px[1] * 0.86 + 255 * 0.14);
-                px[2] = static_cast<BYTE>(px[2] * 0.86 + 255 * 0.14);
-                px[3] = 200;
+        static HDC tmpDC = nullptr;
+        static HBITMAP tmpBmp = nullptr;
+        static HGDIOBJ tmpOld = nullptr;
+        static void* tmpBits = nullptr;
+        static int tmpW = 0, tmpH = 0;
+        if (!tmpDC || tmpW != winW || tmpH != winH) {
+            if (tmpDC) {
+                if (tmpOld) SelectObject(tmpDC, tmpOld);
+                DeleteDC(tmpDC);
+                tmpDC = nullptr;
+            }
+            if (tmpBmp) {
+                DeleteObject(tmpBmp);
+                tmpBmp = nullptr;
+            }
+            tmpDC = CreateCompatibleDC(nullptr);
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+            bmi.bmiHeader.biWidth = winW;
+            bmi.bmiHeader.biHeight = -winH;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            tmpBmp = CreateDIBSection(tmpDC, &bmi, DIB_RGB_COLORS, &tmpBits, nullptr, 0);
+            if (tmpBmp) tmpOld = SelectObject(tmpDC, tmpBmp);
+            tmpW = winW;
+            tmpH = winH;
+        }
+        if (tmpDC && tmpBmp && tmpBits) {
+            std::memset(tmpBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
+            g_suppressChrome = true;
+            RenderNotch(tmpDC, w, h, offsetX);
+            g_suppressChrome = false;
+            BYTE* src = static_cast<BYTE*>(tmpBits);
+            BYTE* dst = static_cast<BYTE*>(g_notch.dibBits);
+            int radius = 8;
+            int gw = glassCluster.right - glassCluster.left;
+            int gh = glassCluster.bottom - glassCluster.top;
+            std::vector<BYTE> blurA(static_cast<size_t>(gw) * gh * 4);
+            std::vector<BYTE> blurB(static_cast<size_t>(gw) * gh * 4);
+            auto srcPx = [&](int sx, int sy) -> const BYTE* {
+                if (sx < 0) sx = 0;
+                if (sy < 0) sy = 0;
+                if (sx >= winW) sx = winW - 1;
+                if (sy >= winH) sy = winH - 1;
+                return src + static_cast<size_t>(sy) * winW * 4 + static_cast<size_t>(sx) * 4;
+            };
+            for (int yy = 0; yy < gh; ++yy) {
+                for (int xx = 0; xx < gw; ++xx) {
+                    int sr = 0, sg = 0, sb = 0;
+                    for (int t = -radius; t <= radius; ++t) {
+                        const BYTE* p = srcPx(offsetX + glassCluster.left + xx + t,
+                                              glassCluster.top + yy);
+                        sr += p[2]; sg += p[1]; sb += p[0];
+                    }
+                    int cnt = radius * 2 + 1;
+                    BYTE* o = &blurA[(static_cast<size_t>(yy) * gw + xx) * 4];
+                    o[0] = static_cast<BYTE>(sb / cnt);
+                    o[1] = static_cast<BYTE>(sg / cnt);
+                    o[2] = static_cast<BYTE>(sr / cnt);
+                    o[3] = 255;
+                }
+            }
+            for (int yy = 0; yy < gh; ++yy) {
+                for (int xx = 0; xx < gw; ++xx) {
+                    int sr = 0, sg = 0, sb = 0;
+                    for (int t = -radius; t <= radius; ++t) {
+                        int sy = yy + t;
+                        if (sy < 0) sy = 0;
+                        if (sy >= gh) sy = gh - 1;
+                        const BYTE* p = &blurA[(static_cast<size_t>(sy) * gw + xx) * 4];
+                        sr += p[2]; sg += p[1]; sb += p[0];
+                    }
+                    int cnt = radius * 2 + 1;
+                    BYTE* o = &blurB[(static_cast<size_t>(yy) * gw + xx) * 4];
+                    o[0] = static_cast<BYTE>(sb / cnt);
+                    o[1] = static_cast<BYTE>(sg / cnt);
+                    o[2] = static_cast<BYTE>(sr / cnt);
+                    o[3] = 255;
+                }
+            }
+            int clusterRad = (glassCluster.bottom - glassCluster.top) / 2;
+            auto inRound = [](int px, int py, const RECT& rc, int rad) {
+                if (px < rc.left || px >= rc.right || py < rc.top || py >= rc.bottom) return false;
+                int cxL = rc.left + rad, cxR = rc.right - rad;
+                int cyT = rc.top + rad, cyB = rc.bottom - rad;
+                int ccx = px < cxL ? cxL : (px >= cxR ? cxR : px);
+                int ccy = py < cyT ? cyT : (py >= cyB ? cyB : py);
+                int dx = px - ccx, dy = py - ccy;
+                return dx * dx + dy * dy <= rad * rad;
+            };
+            for (int yy = 0; yy < gh; ++yy) {
+                int py = glassCluster.top + yy;
+                if (py >= h) break;
+                for (int xx = 0; xx < gw; ++xx) {
+                    int px2 = glassCluster.left + xx;
+                    if (px2 >= w || !inRound(px2, py, glassCluster, clusterRad)) continue;
+                    const BYTE* b = &blurB[(static_cast<size_t>(yy) * gw + xx) * 4];
+                    BYTE* o = dst + static_cast<size_t>(py) * winW * 4 +
+                              static_cast<size_t>(offsetX + px2) * 4;
+                    o[0] = static_cast<BYTE>(b[0] * 0.62 + 225 * 0.38);
+                    o[1] = static_cast<BYTE>(b[1] * 0.62 + 232 * 0.38);
+                    o[2] = static_cast<BYTE>(b[2] * 0.62 + 245 * 0.38);
+                    o[3] = 255;
+                }
+            }
+            // Redraw the cluster icons sharp on top of the frosted glass.
+            static const int kScreens[4] = {SCR_HOME, SCR_CLIP, SCR_TIMER, 99};
+            int btnW2 = S(30), btnH2 = S(30), gap2 = S(3);
+            for (int i = 0; i < 4; ++i) {
+                int bx = offsetX + S(18) + S(3) + i * (btnW2 + gap2);
+                RECT btn{bx, S(6), bx + btnW2, S(6) + btnH2};
+                bool act = false;
+                if (i == 0) act = g_notch.screen == SCR_HOME && g_notch.homeView == 0;
+                else if (i == 3) act = g_notch.screen == SCR_HOME && g_notch.homeView == 1;
+                else act = g_notch.screen == kScreens[i];
+                bool hot = false;
+                int hi = g_notch.hoverAction;
+                if (hi >= 0 && hi < static_cast<int>(g_notch.actions.size())) {
+                    RECT ar = g_notch.actions[static_cast<size_t>(hi)].rect;
+                    ar.left += offsetX;
+                    ar.right += offsetX;
+                    hot = EqualRect(&ar, &btn) == TRUE;
+                }
+                if (hot && !act) {
+                    theme::FillRound(g_notch.dibDC, btn, S(9), RGB(0x40, 0x40, 0x46));
+                }
+                DrawNavIcon(g_notch.dibDC, btn, kScreens[i], act, true);
             }
         }
     }
+
 
     // UpdateLayeredWindow wants premultiplied alpha (pill region only).
     BYTE* bits = static_cast<BYTE*>(g_notch.dibBits);
@@ -4241,34 +4351,6 @@ void PresentFrame(int w, int h) {
     if (region) {
         OffsetRgn(region, offsetX, 0);
         SetWindowRgn(hwnd, region, TRUE);
-    }
-
-    // DWM backdrop blur behind the frosted tabs pill (recomputed on change).
-    {
-        static RECT lastBlur{-1, -1, -1, -1};
-        static bool lastBlurOn = false;
-        RECT blurRect = glassCluster;
-        blurRect.left += offsetX;
-        blurRect.right += offsetX;
-        bool wantBlur = hasGlass;
-        bool changed = wantBlur != lastBlurOn ||
-                       (wantBlur && memcmp(&blurRect, &lastBlur, sizeof(RECT)) != 0);
-        if (changed) {
-            lastBlurOn = wantBlur;
-            lastBlur = blurRect;
-            HRGN blurRgn = wantBlur
-                               ? CreateRoundRectRgn(blurRect.left, blurRect.top, blurRect.right,
-                                                    blurRect.bottom, blurRect.bottom - blurRect.top,
-                                                    blurRect.bottom - blurRect.top)
-                               : CreateRectRgn(0, 0, 0, 0);
-            DWM_BLURBEHIND bb{};
-            bb.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
-            bb.fEnable = TRUE;
-            bb.hRgnBlur = blurRgn;
-            bb.fTransitionOnMaximized = FALSE;
-            DwmEnableBlurBehindWindow(hwnd, &bb);
-            if (blurRgn) DeleteObject(blurRgn);
-        }
     }
 
     POINT dst{x, monitor.top};
