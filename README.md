@@ -13,7 +13,7 @@ Built with pure Win32 and a low-level keyboard hook so it stays out of the way: 
 - **Macros** - send text and special keys with `{WAIT}`, `{CTRL DOWN}`, and similar tokens.
 - **Repeat while held** for macro rules.
 - **Notch** - a Dynamic Island-style pill on the primary display, always on the desktop even when the main window is in the tray. Redesigned as a modular island with a tab bar (tooltips on hover) and a Home launcher with widget cards (clock, weather, next event, now playing). Tabs, all data stored locally in `%APPDATA%\KeyShorts\notch_data.txt`:
-  - **Music** - media session with artwork-tinted gradient, seekable progress, transport controls, and live synced lyrics (free LRCLIB lookup).
+  - **Music** - media session with artwork-tinted gradient, seekable progress, and transport controls.
   - **Timer** - multiple countdowns (presets + custom), stopwatch, Pomodoro focus/break cycles, and daily alarms with snooze/dismiss.
   - **Clipboard** - text, image, and file-copy history (latest first, pinned items survive Clear); click to copy again.
   - **Files** - drop files on the island to park them in a tray; open the file or its folder later.

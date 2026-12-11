@@ -238,13 +238,8 @@ struct VolSession {
     HICON icon = nullptr;
 };
 
-struct LyricLine {
-    std::int64_t ticks = 0;
-    std::wstring text;
-};
-
 // Home widgets: 0 tasks, 1 focus, 2 notepad, 3 events, 4 music, 5 clock,
-// 6 weather, 7 agents, 8 lyrics. cols = 1 (half of page) or 2 (full width).
+// 6 weather, 7 agents. cols = 1 (half of page) or 2 (full width).
 struct HomeWidgetCfg {
     int id = 0;
     bool enabled = true;
@@ -390,12 +385,6 @@ struct Notch {
     int planScroll = 0;
     int agentScroll = 0;
     int volScroll = 0;
-
-    // Lyrics.
-    std::wstring lyricKey;
-    std::vector<LyricLine> lyrics;
-    bool lyricLoading = false;
-    bool lyricFailed = false;
 
     // Weather.
     bool weatherLoading = false;
@@ -913,72 +902,11 @@ void PostNotchData(WPARAM kind) {
     if (g_notch.hwnd) PostMessageW(g_notch.hwnd, kNotchData, kind, 0);
 }
 
-std::vector<LyricLine> g_pendingLyrics;
-std::mutex g_pendingLyricsMutex;
-
-void StartLyricsFetchIfNeeded() {
-    MusicState& m = g_notch.music;
-    if (!m.hasSession || m.title.empty()) return;
-    std::wstring key = m.title + L"|" + m.artist;
-    if (key == g_notch.lyricKey || g_notch.lyricLoading) return;
-    g_notch.lyricKey = key;
-    g_notch.lyricLoading = true;
-    g_notch.lyricFailed = false;
-    g_notch.lyrics.clear();
-    std::wstring title = m.title;
-    std::wstring artist = m.artist;
-    std::int64_t dur = m.durationTicks;
-    std::thread([title, artist, dur]() {
-        // fetch on worker thread, publish through globals
-        std::string url = "https://lrclib.net/api/get?track_name=" + UrlEncode(title) +
-                          "&artist_name=" + UrlEncode(artist);
-        std::string body;
-        std::vector<LyricLine> lines;
-        if (HttpGet(Utf8ToWide(url), &body)) {
-            std::wstring synced;
-            if (JsonStringField(body, "syncedLyrics", &synced) && !synced.empty()) {
-                for (auto& rawLine : SplitLines(synced)) {
-                    if (rawLine.size() < 8 || rawLine[0] != L'[') continue;
-                    int mm = 0, ss = 0, cs = 0;
-                    int got = swscanf_s(rawLine.c_str() + 1, L"%d:%d.%d", &mm, &ss, &cs);
-                    if (got < 2) continue;
-                    size_t close = rawLine.find(L']');
-                    if (close == std::wstring::npos) continue;
-                    LyricLine ll;
-                    ll.ticks = (static_cast<std::int64_t>(mm) * 60 + ss) * 10000000 +
-                               (got >= 3 ? cs * 100000 : 0);
-                    ll.text = Trim(rawLine.substr(close + 1));
-                    if (!ll.text.empty()) lines.push_back(std::move(ll));
-                }
-            }
-            if (lines.empty()) {
-                std::wstring plain;
-                if (JsonStringField(body, "plainLyrics", &plain)) {
-                    std::vector<std::wstring> rows;
-                    for (auto& r : SplitLines(plain)) {
-                        std::wstring t = Trim(r);
-                        if (!t.empty()) rows.push_back(std::move(t));
-                    }
-                    for (size_t i = 0; i < rows.size(); ++i) {
-                        LyricLine ll;
-                        ll.ticks = dur > 0 ? static_cast<std::int64_t>(
-                                                 static_cast<double>(dur) * static_cast<double>(i) /
-                                                 static_cast<double>(rows.size()))
-                                           : static_cast<std::int64_t>(i) * 40000000;
-                        ll.text = rows[i];
-                        lines.push_back(std::move(ll));
-                    }
-                }
-            }
-        }
-        {
-            std::lock_guard<std::mutex> lock(g_pendingLyricsMutex);
-            g_pendingLyrics = std::move(lines);
-        }
-        PostNotchData(3);
-    }).detach();
-}
-
+std::mutex g_weatherMutex;
+std::wstring g_weatherCityOut, g_weatherSummaryOut;
+double g_weatherTempOut = 0, g_weatherWindOut = 0;
+int g_weatherCodeOut = -1;
+bool g_weatherDayOut = true, g_weatherOkOut = false;
 
 // --- Weather (Open-Meteo, free no key; IP geolocation by ip-api) ----------
 const wchar_t* WeatherConditionName(int code) {
@@ -993,12 +921,6 @@ const wchar_t* WeatherConditionName(int code) {
     if (code >= 95) return L"Thunderstorm";
     return L"Cloudy";
 }
-
-std::mutex g_weatherMutex;
-std::wstring g_weatherCityOut, g_weatherSummaryOut;
-double g_weatherTempOut = 0, g_weatherWindOut = 0;
-int g_weatherCodeOut = -1;
-bool g_weatherDayOut = true, g_weatherOkOut = false;
 
 void StartWeatherFetchIfNeeded(bool force) {
     ULONGLONG now = GetTickCount64();
@@ -1999,7 +1921,7 @@ HRGN ShapeRegion(int w, int h, int rTop, int rBottom, int dilate) {
 int ScreenHeightLogical(int scr) {
     switch (scr) {
     case SCR_HOME: return 224;
-    case SCR_MUSIC: return 256;
+    case SCR_MUSIC: return 224;
     case SCR_TIMER: return 336;
     case SCR_CLIP: return 356;
     case SCR_FILES: return 336;
@@ -2481,15 +2403,6 @@ void DrawArt(HDC dc, const RECT& rect) {
     }
 }
 
-int CurrentLyricIndex(std::int64_t posTicks) {
-    int idx = -1;
-    for (int i = 0; i < static_cast<int>(g_notch.lyrics.size()); ++i) {
-        if (g_notch.lyrics[static_cast<size_t>(i)].ticks <= posTicks) idx = i;
-        else break;
-    }
-    return idx;
-}
-
 // ---------------------------------------------------------------------------
 // Video-style design language: pure-black island, serif display type, mini
 // nav cluster + battery/gear chrome, scenic gradient cards, flat rows.
@@ -2880,7 +2793,7 @@ void PaintHome(HDC dc, int width, int height) {
                        g_notch.calmMeta, g_notch.cMuted, 0);
         struct TileDef { int screen; const wchar_t* sub; COLORREF top; COLORREF bot; };
         static const TileDef kTiles[12] = {
-            {SCR_MUSIC, L"Lyrics & controls", RGB(0xC2, 0x3B, 0x2E), RGB(0xE8, 0x73, 0x4A)},
+            {SCR_MUSIC, L"Controls & progress", RGB(0xC2, 0x3B, 0x2E), RGB(0xE8, 0x73, 0x4A)},
             {SCR_TIMER, L"Timers & focus", RGB(0x6D, 0x3B, 0xD8), RGB(0x9B, 0x5C, 0xFF)},
             {SCR_CLIP, L"Copied, kept", RGB(0x1E, 0x6F, 0xE8), RGB(0x3B, 0x8C, 0xFF)},
             {SCR_FILES, L"Parked files", RGB(0x0E, 0x9B, 0x8A), RGB(0x2E, 0xC4, 0xB6)},
@@ -2935,7 +2848,7 @@ void PaintHome(HDC dc, int width, int height) {
         return;
     }
 
-    // Song home: the video's music panel, full width. No lyrics here.
+    // Song home: the video's music panel, full width.
     bool shown = g_notch.music.hasSession && !g_notch.music.title.empty();
     COLORREF tintMid = g_notch.music.hasTint && !g_notch.settings.light ? g_notch.music.tintMid : theme::kAccent;
     RECT art{pad, S(52), pad + S(56), S(52) + S(56)};
@@ -3011,54 +2924,26 @@ void PaintHome(HDC dc, int width, int height) {
 
 
 void PaintMusic(HDC dc, int width, int height) {
+    (void)height;
     int pad = S(18);
-    int contentBottom = height - S(14);
     COLORREF tintMid = g_notch.music.hasTint && !g_notch.settings.light ? g_notch.music.tintMid : theme::kAccent;
     COLORREF tintBright = g_notch.music.hasTint && !g_notch.settings.light ? g_notch.music.tintBright : theme::kAccentHover;
     bool musicShown = g_notch.music.hasSession && !g_notch.music.title.empty();
 
-    int leftW = static_cast<int>((width - pad * 2) * 0.58);
-    int sepX = pad + leftW + S(14);
     RECT art{pad, S(52), pad + S(56), S(52) + S(56)};
-    g_notch.prevRect = RECT{};
-    // artwork backdrop in right column (faint)
-    if (g_notch.music.art) {
-        int saved = SaveDC(dc);
-        RECT zone{sepX + S(2), S(48), width - pad, contentBottom};
-        HRGN clip = CreateRectRgn(zone.left, zone.top, zone.right, zone.bottom);
-        SelectClipRgn(dc, clip);
-        Gdiplus::Graphics g(dc);
-        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        UINT aw = g_notch.music.art->GetWidth(), ah = g_notch.music.art->GetHeight();
-        if (aw && ah) {
-            int side = static_cast<int>(std::min(aw, ah));
-            Gdiplus::Rect dest(zone.right - (zone.bottom - zone.top), zone.top, zone.bottom - zone.top,
-                               zone.bottom - zone.top);
-            Gdiplus::ImageAttributes attrs;
-            Gdiplus::ColorMatrix cm{};
-            cm.m[0][0] = cm.m[1][1] = cm.m[2][2] = 1.0f;
-            cm.m[3][3] = 0.16f;
-            attrs.SetColorMatrix(&cm);
-            g.DrawImage(g_notch.music.art, dest, 0, 0, side, side, Gdiplus::UnitPixel, &attrs);
-        }
-        RestoreDC(dc, saved);
-        DeleteObject(clip);
-    }
-    // separator
-    theme::FillSolid(dc, RECT{sepX, S(52), sepX + 1, contentBottom}, g_notch.cHairline);
-
     DrawArt(dc, art);
-    // EQ at right edge of left column
+    int textX = art.right + S(14);
+    int titleRight = width - pad;
     if (musicShown && g_notch.music.playing && g_notch.settings.perf < 3) {
-        DrawEqBars(dc, sepX - EqWidth() - S(4), S(66), true);
+        titleRight = width - pad - EqWidth() - S(12);
+        DrawEqBars(dc, width - pad - EqWidth(), S(74), true);
     }
-    int textX = art.right + S(12);
-    RECT titleRect{textX, S(54), sepX - S(10), S(80)};
-    DrawNotchLabel(dc, musicShown ? g_notch.music.title : L"No music playing", titleRect,
-                   SerifFont(), musicShown ? g_notch.cText : g_notch.cSecondary, 0);
+    DrawNotchLabel(dc, musicShown ? g_notch.music.title : L"No music playing",
+                   RECT{textX, S(54), titleRight, S(82)}, SerifFont(),
+                   musicShown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = musicShown ? g_notch.music.artist : L"Nothing is playing right now";
     if (musicShown && !g_notch.music.app.empty() && !artist.empty()) artist += L" · " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(82), sepX - S(10), S(100)}, g_notch.calmMeta,
+    DrawNotchLabel(dc, artist, RECT{textX, S(82), width - pad, S(102)}, g_notch.calmMeta,
                    g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
@@ -3070,10 +2955,10 @@ void PaintMusic(HDC dc, int width, int height) {
     std::int64_t drawPos = g_notch.scrubbing
                                ? static_cast<std::int64_t>(g_notch.scrubFrac * static_cast<double>(dur))
                                : pos;
-    int progY = S(122);
-    RECT elapsedR{pad, progY - S(2), pad + S(40), progY + S(14)};
-    RECT durR{sepX - S(48), progY - S(2), sepX - S(10), progY + S(14)};
-    RECT progress{pad + S(44), progY + S(3), sepX - S(52), progY + S(7)};
+    int progY = S(128);
+    RECT elapsedR{pad, progY - S(3), pad + S(64), progY + S(13)};
+    RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
+    RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
     g_notch.progressRect = progress;
     theme::FillRound(dc, progress, S(2), RGB(0x2C, 0x2C, 0x2C));
     RegAction(progress, A_Progress, 0);
@@ -3095,18 +2980,22 @@ void PaintMusic(HDC dc, int width, int height) {
     DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmMetaBold, tintBright, 0);
     DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMetaBold, tintBright, 2);
 
-    // Transport: ghost glyphs like the video (no filled circle).
-    int ctrlY = S(148);
-    int playSize = S(46);
-    int sideSize = S(38);
-    int tgap = S(26);
-    int cx = pad + leftW / 2;
-    RECT playR{cx - playSize / 2, ctrlY, cx + playSize / 2, ctrlY + playSize};
-    RECT prevR{playR.left - tgap - sideSize, ctrlY + S(4), playR.left - tgap, ctrlY + S(4) + sideSize};
-    RECT nextR{playR.right + tgap, ctrlY + S(4), playR.right + tgap + sideSize, ctrlY + S(4) + sideSize};
+    // Grouped transport cluster: list · prev · play · next · headphones.
+    int playSize = S(42), sideSize = S(34), iconSize = S(30);
+    int gapA = S(16), gapB = S(24);
+    int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize + gapA + iconSize;
+    int gx = (width - totalW) / 2;
+    int cyBase = S(150);
+    RECT listR{gx, cyBase + S(6), gx + iconSize, cyBase + S(6) + iconSize};
+    RECT prevR{listR.right + gapA, cyBase + S(4), listR.right + gapA + sideSize, cyBase + S(4) + sideSize};
+    RECT playR{prevR.right + gapB, cyBase, prevR.right + gapB + playSize, cyBase + playSize};
+    RECT nextR{playR.right + gapB, cyBase + S(4), playR.right + gapB + sideSize, cyBase + S(4) + sideSize};
+    RECT hpR{nextR.right + gapA, cyBase + S(6), nextR.right + gapA + iconSize, cyBase + S(6) + iconSize};
     g_notch.prevRect = prevR;
     g_notch.playRect = playR;
     g_notch.nextRect = nextR;
+    DrawNotchLabel(dc, L"\x2630", listR, g_notch.calmBody, g_notch.cSecondary, 1);
+    RegAction(listR, A_OpenMain, 0);
     {
         int i1 = RegAction(prevR, A_Prev, 0);
         DrawTransportGlyph(dc, PressShrink(prevR, i1), 0, musicShown ? g_notch.cText : g_notch.cMuted);
@@ -3116,45 +3005,8 @@ void PaintMusic(HDC dc, int width, int height) {
         int i3 = RegAction(nextR, A_Next, 0);
         DrawTransportGlyph(dc, PressShrink(nextR, i3), 3, musicShown ? g_notch.cText : g_notch.cMuted);
     }
-    // list icon (opens main window) bottom-left, headphones (volume) right of left column
-    {
-        RECT listR{pad, ctrlY + S(6), pad + S(34), ctrlY + S(6) + S(34)};
-        DrawNotchLabel(dc, L"\x2630", listR, g_notch.calmBody, g_notch.cSecondary, 1);
-        RegAction(listR, A_OpenMain, 0);
-        RECT hpR{sepX - S(44), ctrlY + S(6), sepX - S(10), ctrlY + S(6) + S(34)};
-        DrawHeadphones(dc, hpR, g_notch.cSecondary);
-        RegAction(hpR, A_Tab, SCR_VOLUME);
-    }
-    // Lyrics column
-    {
-        int lx = sepX + S(16);
-        int lw = width - pad - lx;
-        RECT transBtn{width - pad - S(28), S(52), width - pad, S(52) + S(28)};
-        theme::FillRound(dc, transBtn, S(14), RGB(0x1C, 0x1C, 0x1E));
-        DrawNotchLabel(dc, L"\x6587", transBtn, g_notch.calmMeta, g_notch.cSecondary, 1);
-        RegAction(transBtn, A_Tab, SCR_TRANSLATE);
-        if (!musicShown) {
-            DrawTextLines(dc, L"Play something in Spotify or your browser — synced lyrics appear here.",
-                          RECT{lx, S(96), width - pad, contentBottom}, g_notch.calmMeta, g_notch.cMuted, S(18));
-        } else if (g_notch.lyrics.empty()) {
-            DrawTextLines(dc, g_notch.lyricLoading ? L"Finding lyrics…" : L"No lyrics found for this track.",
-                          RECT{lx, S(96), width - pad, contentBottom}, g_notch.calmMeta, g_notch.cMuted, S(18));
-        } else {
-            int curIdx = CurrentLyricIndex(pos);
-            int showIdx = curIdx >= 0 ? curIdx : 0;
-            if (showIdx > 0) {
-                DrawNotchLabel(dc, g_notch.lyrics[static_cast<size_t>(showIdx - 1)].text,
-                               RECT{lx, S(62), width - pad, S(84)}, g_notch.calmMeta, g_notch.cMuted, 0);
-            }
-            DrawTextLines(dc, g_notch.lyrics[static_cast<size_t>(showIdx)].text,
-                          RECT{lx, S(88), width - pad, S(140)}, g_notch.calmWord, g_notch.cText, S(22));
-            if (showIdx + 1 < static_cast<int>(g_notch.lyrics.size())) {
-                DrawTextLines(dc, g_notch.lyrics[static_cast<size_t>(showIdx + 1)].text,
-                              RECT{lx, S(146), width - pad, S(196)}, g_notch.calmMeta, g_notch.cSecondary, S(18));
-            }
-        }
-        (void)lw;
-    }
+    DrawHeadphones(dc, hpR, g_notch.cSecondary);
+    RegAction(hpR, A_Tab, SCR_VOLUME);
 }
 
 
@@ -4087,7 +3939,6 @@ void SwitchScreen(int to) {
     if (to != SCR_HOME) g_notch.homeEdit = false;
     if (to == SCR_WEATHER) StartWeatherFetchIfNeeded(false);
     if (to == SCR_VOLUME && !g_notch.volLoaded) RefreshVolumeSessions();
-    if (to == SCR_MUSIC) StartLyricsFetchIfNeeded();
     // Panel height follows the screen (like the reference: short music
     // panel, tall home panel).
     if (g_notch.expanded && !g_notch.animating) RetargetToTarget();
@@ -4869,8 +4720,6 @@ void OnAnimTick() {
                     MessageBeep(MB_OK);
                 }
             }
-            // Lyrics for current track (cheap guard inside).
-            if (g_notch.expanded && g_notch.screen == SCR_MUSIC) StartLyricsFetchIfNeeded();
             if (g_notch.settings.wWeather) StartWeatherFetchIfNeeded(false);
         }
         if (g_notch.ringingAlarm >= 0 && now - g_notch.lastRingBeep >= 2000) {
@@ -6004,12 +5853,6 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                 g_notch.peekUntil = GetTickCount64() + 8000;
                 MessageBeep(MB_OK);
             }
-        } else if (code == 3) {
-            std::lock_guard<std::mutex> lock(g_pendingLyricsMutex);
-            g_notch.lyrics = std::move(g_pendingLyrics);
-            g_pendingLyrics.clear();
-            g_notch.lyricLoading = false;
-            g_notch.lyricFailed = g_notch.lyrics.empty();
         } else if (code == 4) {
             std::lock_guard<std::mutex> lock(g_weatherMutex);
             g_notch.weatherCity = g_weatherCityOut;
