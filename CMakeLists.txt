@@ -6,6 +6,7 @@ add_executable(KeyShorts WIN32
     src/ui.cpp
     src/ui_rule.cpp
     src/controls.cpp
+    src/notch.cpp
     src/theme.cpp
     src/engine.cpp
     src/config.cpp
@@ -15,7 +16,8 @@ add_executable(KeyShorts WIN32
 )
 
 target_include_directories(KeyShorts PRIVATE src)
-target_compile_features(KeyShorts PRIVATE cxx_std_17)
+# C++20 for WinRT awaitables (media session) in the notch.
+target_compile_features(KeyShorts PRIVATE cxx_std_20)
 target_compile_definitions(KeyShorts PRIVATE
     UNICODE
     _UNICODE
@@ -24,7 +26,7 @@ target_compile_definitions(KeyShorts PRIVATE
     _CRT_SECURE_NO_WARNINGS
 )
 
-target_link_libraries(KeyShorts PRIVATE comctl32 comdlg32 shell32 advapi32 ole32 oleaut32 uuid shlwapi dwmapi gdiplus)
+target_link_libraries(KeyShorts PRIVATE comctl32 comdlg32 shell32 advapi32 ole32 oleaut32 uuid shlwapi dwmapi gdiplus windowsapp winmm winhttp ws2_32 mfplat mf mfuuid propsys)
 
 if(MSVC)
     target_compile_options(KeyShorts PRIVATE /W4 /O1 /GS- /Gy /Gw /utf-8 /permissive-)

@@ -6,6 +6,9 @@
 
 #include <objidl.h>
 #include <gdiplus.h>
+#if defined(_MSC_VER)
+#include <winrt/base.h>
+#endif
 #include <shellapi.h>
 #include <cwchar>
 
@@ -59,8 +62,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int showCmd) {
     ULONG_PTR gdiplusToken = 0;
     Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusInput, nullptr);
 
+#if defined(_MSC_VER)
+    bool winrtReady = false;
+    try {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        winrtReady = true;
+    } catch (...) {
+    }
+#endif
+
     int result = RunApp(instance, showCmd, startHidden);
 
+#if defined(_MSC_VER)
+    if (winrtReady) winrt::uninit_apartment();
+#endif
     Gdiplus::GdiplusShutdown(gdiplusToken);
     if (mutex) CloseHandle(mutex);
     return result;
