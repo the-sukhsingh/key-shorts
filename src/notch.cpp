@@ -381,6 +381,7 @@ struct Notch {
     int planTab = 0; // 0 tasks, 1 notes, 2 events
 
     int clipScroll = 0;
+    int clipPreview = -1; // clips index shown in the clipboard viewer
     int fileScroll = 0;
     int planScroll = 0;
     int agentScroll = 0;
@@ -1928,7 +1929,7 @@ int ScreenHeightLogical(int scr) {
     case SCR_HOME: return 196;
     case SCR_MUSIC: return 196;
     case SCR_TIMER: return 336;
-    case SCR_CLIP: return 412;
+    case SCR_CLIP: return 374;
     case SCR_FILES: return 336;
     case SCR_PLAN: return 356;
     case SCR_WEATHER: return 262;
@@ -2177,22 +2178,23 @@ void DrawCollapsed(HDC dc, int width, int height) {
         return;
     }
     if (info.tick) {
-        // Custom drawn checkmark (no dot, no font glyph): short arm down,
-        // long arm up, rounded caps, in the toast green.
+        // Badge tick: filled green circle with a white check drawn inside.
+        int r = S(9);
+        int bcx = x + r;
+        theme::FillEllipse(dc, RECT{bcx - r, cy - r, bcx + r, cy + r}, info.dotColor);
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::Pen pen(ToGdiColor(info.dotColor),
+        Gdiplus::Pen pen(ToGdiColor(RGB(255, 255, 255)),
                          static_cast<Gdiplus::REAL>(std::max(2, S(2))));
         pen.SetStartCap(Gdiplus::LineCapRound);
         pen.SetEndCap(Gdiplus::LineCapRound);
         pen.SetLineJoin(Gdiplus::LineJoinRound);
-        int tx = x + S(2);
-        Gdiplus::PointF p1(static_cast<Gdiplus::REAL>(tx), static_cast<Gdiplus::REAL>(cy + S(1)));
-        Gdiplus::PointF p2(static_cast<Gdiplus::REAL>(tx + S(5)), static_cast<Gdiplus::REAL>(cy + S(6)));
-        Gdiplus::PointF p3(static_cast<Gdiplus::REAL>(tx + S(12)), static_cast<Gdiplus::REAL>(cy - S(6)));
+        Gdiplus::PointF p1(static_cast<Gdiplus::REAL>(bcx - S(4)), static_cast<Gdiplus::REAL>(cy + S(1)));
+        Gdiplus::PointF p2(static_cast<Gdiplus::REAL>(bcx - S(1)), static_cast<Gdiplus::REAL>(cy + S(4)));
+        Gdiplus::PointF p3(static_cast<Gdiplus::REAL>(bcx + S(5)), static_cast<Gdiplus::REAL>(cy - S(3)));
         g.DrawLine(&pen, p1, p2);
         g.DrawLine(&pen, p2, p3);
-        x += S(18);
+        x += S(22);
     } else if (info.dot) {
         int dotR = S(3);
         theme::FillEllipse(dc, RECT{x, cy - dotR, x + dotR * 2, cy + dotR}, info.dotColor);
@@ -2265,7 +2267,7 @@ void Btn(HDC dc, const RECT& rect, const std::wstring& text, int kind, int param
 
 
 void DrawTextLines(HDC dc, const std::wstring& text, const RECT& rect, HFONT font, COLORREF color,
-                   int lineHeight) {
+                   int lineHeight, bool centered = false) {
     // Word-wrap into lines that fit, draw centered vertically-ish from top.
     HDC measureDC = GetDC(g_notch.hwnd);
     HGDIOBJ old = SelectObject(measureDC, font);
@@ -2303,9 +2305,15 @@ void DrawTextLines(HDC dc, const std::wstring& text, const RECT& rect, HFONT fon
     SelectObject(measureDC, old);
     ReleaseDC(g_notch.hwnd, measureDC);
     int y = rect.top;
+    if (centered) {
+        int totalH = static_cast<int>(lines.size()) * lineHeight;
+        int availH = rect.bottom - rect.top;
+        if (totalH < availH) y = rect.top + (availH - totalH) / 2;
+    }
     for (auto& line : lines) {
         if (y + lineHeight > rect.bottom) break;
-        DrawNotchLabel(dc, line, RECT{rect.left, y, rect.right, y + lineHeight}, font, color, 0);
+        DrawNotchLabel(dc, line, RECT{rect.left, y, rect.right, y + lineHeight}, font, color,
+                       centered ? 1 : 0);
         y += lineHeight;
     }
 }
@@ -3306,31 +3314,57 @@ void PaintClipboard(HDC dc, int width, int height) {
         return;
     }
 
-    // Gallery grid (4 cols x 2 rows): images are borderless rounded thumbs
-    // with the dimensions as a small chip; text/files sit on raised tiles.
-    // Click copies again; hover shows pin/delete and an outline.
-    int cols = 4;
-    int cardGap = S(8);
-    auto cardWFor = [&](int rightEdge) { return (rightEdge - pad - cardGap * (cols - 1)) / cols; };
-    int cardW = cardWFor(width - pad);
-    int imgH = cardW * 58 / 100;
-    int cardH = imgH + S(4) + S(26);
-    int cardStep = cardH + S(10);
-    int visible = std::max(1, (bottom - contentY + S(10)) / cardStep);
-    int totalRows = static_cast<int>((idxs.size() + cols - 1) / cols);
-    if (totalRows > visible) {
-        // Reserve room for the scrollbar, then recompute at the smaller size.
-        cardW = cardWFor(width - pad - S(12));
-        imgH = cardW * 58 / 100;
-        cardH = imgH + S(4) + S(26);
-        cardStep = cardH + S(10);
-        visible = std::max(1, (bottom - contentY + S(10)) / cardStep);
+    // Viewer layout: large preview of the selected clip on the left (text
+    // centered in its tile), info + Copy/Pin/Delete on the right, and a
+    // thumbnail strip below. Hovering/clicking a thumbnail selects it;
+    // clicking copies it.
+    int previewH = S(150);
+    int previewW = S(300);
+    RECT previewTile{pad, contentY, pad + previewW, contentY + previewH};
+    int previewIdx = -1;
+    for (int i : idxs) {
+        if (ActionHot(A_ClipCopy, i)) { previewIdx = i; break; }
     }
-    int maxScroll = std::max(0, totalRows - visible);
-    g_notch.clipMaxScroll = maxScroll;
-    if (g_notch.clipScroll > maxScroll) g_notch.clipScroll = maxScroll;
-    if (g_notch.clipScroll < 0) g_notch.clipScroll = 0;
+    if (previewIdx < 0 && g_notch.clipPreview >= 0 &&
+        std::find(idxs.begin(), idxs.end(), g_notch.clipPreview) != idxs.end()) {
+        previewIdx = g_notch.clipPreview;
+    }
+    if (previewIdx < 0) previewIdx = idxs[0];
+    g_notch.clipPreview = previewIdx;
+    ClipItem& pc = g_notch.clips[static_cast<size_t>(previewIdx)];
+    auto firstLine = [](const std::wstring& t) {
+        std::wstring f = t.substr(0, t.find_first_of(L"\r\n"));
+        for (auto& ch : f) if (ch == L'\t') ch = L' ';
+        return Trim(f);
+    };
     static std::map<std::wstring, Gdiplus::Bitmap*> thumbCache;
+    auto loadThumb = [&](const std::wstring& path) -> Gdiplus::Bitmap* {
+        auto it = thumbCache.find(path);
+        if (it != thumbCache.end()) return it->second;
+        auto* nb = new Gdiplus::Bitmap(path.c_str());
+        if (nb->GetLastStatus() == Gdiplus::Ok) {
+            thumbCache[path] = nb;
+            return nb;
+        }
+        delete nb;
+        return nullptr;
+    };
+    auto drawCover = [&](Gdiplus::Bitmap* bmp, const RECT& rc, int rad) {
+        int saved = SaveDC(dc);
+        HRGN clip2 = CreateRoundRectRgn(rc.left, rc.top, rc.right + 1, rc.bottom + 1, rad * 2, rad * 2);
+        SelectClipRgn(dc, clip2);
+        Gdiplus::Graphics g(dc);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        UINT bw = bmp->GetWidth(), bh = bmp->GetHeight();
+        if (bw && bh) {
+            int pw = rc.right - rc.left, ph = rc.bottom - rc.top;
+            double scale = std::max(static_cast<double>(pw) / bw, static_cast<double>(ph) / bh);
+            int dw = static_cast<int>(bw * scale), dh = static_cast<int>(bh * scale);
+            g.DrawImage(bmp, Gdiplus::Rect(rc.left - (dw - pw) / 2, rc.top - (dh - ph) / 2, dw, dh));
+        }
+        RestoreDC(dc, saved);
+        DeleteObject(clip2);
+    };
     auto drawDocIcon = [&](const RECT& rc) {
         int w = S(24), hgt = S(32), fold = S(8);
         int x0 = (rc.left + rc.right) / 2 - w / 2;
@@ -3354,133 +3388,120 @@ void PaintClipboard(HDC dc, int width, int height) {
         g.DrawLine(&pen, Gdiplus::Point(x0 + S(5), y0 + S(15)), Gdiplus::Point(x0 + w - S(5), y0 + S(15)));
         g.DrawLine(&pen, Gdiplus::Point(x0 + S(5), y0 + S(21)), Gdiplus::Point(x0 + w - S(9), y0 + S(21)));
     };
-    for (int vi = 0; vi < visible; ++vi) {
-        int rowIdx = g_notch.clipScroll + vi;
-        for (int col = 0; col < cols; ++col) {
-            int flat = rowIdx * cols + col;
-            if (flat >= static_cast<int>(idxs.size())) break;
-            int i = idxs[static_cast<size_t>(flat)];
-            ClipItem& c = g_notch.clips[static_cast<size_t>(i)];
-            int cx = pad + col * (cardW + cardGap);
-            int cy = contentY + vi * cardStep;
-            RECT card{cx, cy, cx + cardW, cy + cardH};
-            RECT tile{card.left, card.top, card.right, card.top + imgH};
-            bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) || ActionHot(A_ClipDel, i);
-            RegAction(card, A_ClipCopy, i);
-            std::wstring footLeft, footRight;
-            HFONT footFont = g_notch.calmBody;
-            COLORREF footColor = g_notch.cSecondary;
-            if (c.kind == 1) {
-                footLeft = FileNameOf(c.text);
-                Gdiplus::Bitmap* bmp = nullptr;
-                auto it = thumbCache.find(c.text);
-                if (it != thumbCache.end()) bmp = it->second;
-                if (!bmp) {
-                    auto* nb = new Gdiplus::Bitmap(c.text.c_str());
-                    if (nb->GetLastStatus() == Gdiplus::Ok) {
-                        bmp = nb;
-                        thumbCache[c.text] = nb;
-                    } else {
-                        delete nb;
-                    }
-                }
-                if (bmp) {
-                    int saved = SaveDC(dc);
-                    HRGN clip2 = CreateRoundRectRgn(tile.left, tile.top, tile.right + 1,
-                                                     tile.bottom + 1, S(24), S(24));
-                    SelectClipRgn(dc, clip2);
-                    Gdiplus::Graphics g(dc);
-                    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-                    UINT bw = bmp->GetWidth(), bh = bmp->GetHeight();
-                    if (bw && bh) {
-                        int pw = tile.right - tile.left, ph = tile.bottom - tile.top;
-                        double scale = std::max(static_cast<double>(pw) / bw, static_cast<double>(ph) / bh);
-                        int dw = static_cast<int>(bw * scale), dh = static_cast<int>(bh * scale);
-                        g.DrawImage(bmp, Gdiplus::Rect(tile.left - (dw - pw) / 2,
-                                                      tile.top - (dh - ph) / 2, dw, dh));
-                    }
-                    RestoreDC(dc, saved);
-                    DeleteObject(clip2);
-                } else {
-                    theme::FillRound(dc, tile, S(12), g_notch.cRaised);
-                    drawDocIcon(tile);
-                }
-                if (!c.extra.empty()) {
-                    std::wstring dims = c.extra;
-                    for (auto& ch : dims) if (ch == L'x') ch = L'\xD7';
-                    SIZE dsz = theme::MeasureText(dc, dims, g_notch.calmMeta);
-                    int chipW = S(dsz.cx) + S(16), chipH = S(18);
-                    RECT chip{tile.left + S(6), tile.bottom - S(6) - chipH,
-                              tile.left + S(6) + chipW, tile.bottom - S(6)};
-                    theme::FillRound(dc, chip, chipH / 2, RGB(0x10, 0x10, 0x12));
-                    DrawNotchLabel(dc, dims, chip, g_notch.calmMeta, RGB(0xDD, 0xDD, 0xE0), 1);
-                }
-            } else if (c.kind == 2) {
-                footLeft = FileNameOf(c.text);
-                size_t slash = c.text.find_last_of(L"\\/");
-                std::wstring folder = slash == std::wstring::npos ? c.extra : c.text.substr(0, slash);
-                size_t prev = folder.find_last_of(L"\\/");
-                footRight = prev == std::wstring::npos ? folder : folder.substr(prev + 1);
-                if (footRight.empty()) footRight = c.extra;
-                theme::FillRound(dc, tile, S(12), hot ? g_notch.cRaisedHover : g_notch.cRaised);
-                drawDocIcon(tile);
-            } else {
-                footLeft = L"Text \xB7 " + std::to_wstring(c.text.size()) +
-                           (c.text.size() == 1 ? L" character" : L" characters");
-                footFont = g_notch.calmMeta;
-                footColor = g_notch.cMuted;
-                theme::FillRound(dc, tile, S(12), hot ? g_notch.cRaisedHover : g_notch.cRaised);
-                DrawTextLines(dc, c.text,
-                              RECT{tile.left + S(10), tile.top + S(9),
-                                   tile.right - S(10), tile.bottom - S(6)},
-                              g_notch.calmBody, g_notch.cText, S(17));
-            }
-            if (hot) theme::StrokeRound(dc, tile, S(12), g_notch.cMuted);
-            int metaW = footRight.empty() ? 0 : S(74);
-            DrawNotchLabel(dc, footLeft,
-                           RECT{card.left + S(2), tile.bottom + S(5),
-                                card.right - S(2) - metaW, card.bottom - S(2)},
-                           footFont, hot ? g_notch.cText : footColor, 0);
-            if (metaW > 0) {
-                DrawNotchLabel(dc, footRight,
-                               RECT{card.right - S(2) - metaW, tile.bottom + S(5),
-                                    card.right - S(2), card.bottom - S(2)},
-                               g_notch.calmMeta, g_notch.cMuted, 2);
-            }
-            if (hot) {
-                int btn = S(26);
-                RECT pinB{tile.right - S(6) - btn, tile.top + S(6),
-                          tile.right - S(6), tile.top + S(6) + btn};
-                RECT delB{pinB.left - S(4) - btn, pinB.top, pinB.left - S(4), pinB.bottom};
-                bool pinHot = ActionHot(A_ClipPin, i);
-                theme::FillRound(dc, pinB, S(13), pinHot ? RGB(0x3A, 0x3A, 0x42) : RGB(0x22, 0x22, 0x26));
-                DrawNotchLabel(dc, c.pinned ? L"\x2605" : L"\x2606", pinB, g_notch.calmBody,
-                               c.pinned ? kBlue : RGB(0xE8, 0xE8, 0xEA), 1);
-                RegAction(pinB, A_ClipPin, i);
-                bool delHot = ActionHot(A_ClipDel, i);
-                theme::FillRound(dc, delB, S(13), delHot ? RGB(0x3A, 0x3A, 0x42) : RGB(0x22, 0x22, 0x26));
-                DrawNotchLabel(dc, L"\xD7", delB, g_notch.calmBody,
-                               delHot ? RGB(0xF0, 0x6A, 0x6A) : RGB(0xE8, 0xE8, 0xEA), 1);
-                RegAction(delB, A_ClipDel, i);
-            } else if (c.pinned) {
-                int r = S(11);
-                int bcx = tile.right - S(6) - r, bcy = tile.top + S(6) + r;
-                theme::FillEllipse(dc, RECT{bcx - r, bcy - r, bcx + r, bcy + r}, RGB(0x16, 0x16, 0x1A));
-                DrawNotchLabel(dc, L"\x2605", RECT{bcx - r, bcy - r, bcx + r, bcy + r},
-                               g_notch.calmMeta, kBlue, 1);
-            }
+    // Large preview tile.
+    if (pc.kind == 1) {
+        Gdiplus::Bitmap* bmp = loadThumb(pc.text);
+        if (bmp) {
+            drawCover(bmp, previewTile, S(12));
+        } else {
+            theme::FillRound(dc, previewTile, S(12), g_notch.cRaised);
+            drawDocIcon(previewTile);
         }
+        if (!pc.extra.empty()) {
+            std::wstring dims = pc.extra;
+            for (auto& ch : dims) if (ch == L'x') ch = L'\xD7';
+            SIZE dsz = theme::MeasureText(dc, dims, g_notch.calmMeta);
+            int chipW = S(dsz.cx) + S(16), chipH = S(18);
+            RECT chip{previewTile.left + S(8), previewTile.bottom - S(8) - chipH,
+                      previewTile.left + S(8) + chipW, previewTile.bottom - S(8)};
+            theme::FillRound(dc, chip, chipH / 2, RGB(0x10, 0x10, 0x12));
+            DrawNotchLabel(dc, dims, chip, g_notch.calmMeta, RGB(0xDD, 0xDD, 0xE0), 1);
+        }
+    } else if (pc.kind == 2) {
+        theme::FillRound(dc, previewTile, S(12), g_notch.cRaised);
+        drawDocIcon(previewTile);
+    } else {
+        theme::FillRound(dc, previewTile, S(12), g_notch.cRaised);
+        DrawTextLines(dc, pc.text,
+                      RECT{previewTile.left + S(16), previewTile.top + S(10),
+                           previewTile.right - S(16), previewTile.bottom - S(10)},
+                      g_notch.calmBody, g_notch.cText, S(19), true);
     }
-    // Thin scrollbar (draggable; wheel also scrolls), only when overflowing.
-    if (maxScroll > 0) {
-        RECT track{width - pad - S(4), contentY, width - pad, bottom};
-        int trackH = track.bottom - track.top;
-        int thumbH = std::max(S(28), trackH * visible / std::max(1, totalRows));
-        int thumbY = track.top + (trackH - thumbH) * g_notch.clipScroll / maxScroll;
-        RECT thumb{track.left, thumbY, track.right,
-                   std::min(static_cast<int>(track.bottom), thumbY + thumbH)};
-        theme::FillRound(dc, thumb, S(2), g_notch.cMuted);
-        RegAction(track, A_ClipScrollTrack, 0);
+    // Info column.
+    int infoX = previewTile.right + S(16);
+    int infoR = width - pad;
+    const wchar_t* tag = pc.kind == 1 ? L"IMAGE" : (pc.kind == 2 ? L"FILE" : L"TEXT");
+    std::wstring kindLine = tag;
+    if (pc.pinned) kindLine += L" \xB7 Pinned";
+    DrawNotchLabel(dc, kindLine, RECT{infoX, contentY, infoR, contentY + S(20)},
+                   g_notch.calmMeta, g_notch.cMuted, 0);
+    std::wstring title = pc.kind == 0 ? firstLine(pc.text) : FileNameOf(pc.text);
+    if (title.empty()) title = pc.text;
+    DrawNotchLabel(dc, title, RECT{infoX, contentY + S(20), infoR, contentY + S(52)},
+                   SerifFont(), g_notch.cText, 0);
+    std::wstring meta;
+    if (pc.kind == 1) {
+        meta = pc.extra;
+        for (auto& ch : meta) if (ch == L'x') ch = L'\xD7';
+        if (!meta.empty()) meta += L" pixels";
+    } else if (pc.kind == 2) {
+        size_t slash = pc.text.find_last_of(L"\\/");
+        std::wstring folder = slash == std::wstring::npos ? pc.extra : pc.text.substr(0, slash);
+        size_t prev = folder.find_last_of(L"\\/");
+        std::wstring fname = prev == std::wstring::npos ? folder : folder.substr(prev + 1);
+        meta = fname.empty() ? pc.extra : fname + L" \xB7 " + pc.extra;
+    } else {
+        int lineCount = 1;
+        for (auto ch : pc.text) if (ch == L'\n') ++lineCount;
+        meta = L"Text \xB7 " + std::to_wstring(pc.text.size()) +
+               (pc.text.size() == 1 ? L" character \xB7 " : L" characters \xB7 ") +
+               std::to_wstring(lineCount) + (lineCount == 1 ? L" line" : L" lines");
+    }
+    DrawNotchLabel(dc, meta, RECT{infoX, contentY + S(54), infoR, contentY + S(74)},
+                   g_notch.calmMeta, g_notch.cMuted, 0);
+    int btnY = contentY + previewH - S(28);
+    Btn(dc, RECT{infoX, btnY, infoX + S(96), btnY + S(28)}, L"Copy", A_ClipCopy, previewIdx, 1);
+    Btn(dc, RECT{infoX + S(104), btnY, infoX + S(180), btnY + S(28)},
+        pc.pinned ? L"Pinned" : L"Pin", A_ClipPin, previewIdx, 0);
+    Btn(dc, RECT{infoX + S(188), btnY, infoX + S(272), btnY + S(28)}, L"Delete", A_ClipDel, previewIdx, 2);
+
+    // Thumbnail strip.
+    int stripY = contentY + previewH + S(14);
+    int thumbW = S(96), thumbH = S(60), thumbGap = S(8);
+    int visibleThumbs = std::max(1, (width - pad - pad + thumbGap) / (thumbW + thumbGap));
+    int maxScroll = std::max(0, static_cast<int>(idxs.size()) - visibleThumbs);
+    g_notch.clipMaxScroll = maxScroll;
+    if (g_notch.clipScroll > maxScroll) g_notch.clipScroll = maxScroll;
+    if (g_notch.clipScroll < 0) g_notch.clipScroll = 0;
+    for (int vi = 0; vi < visibleThumbs; ++vi) {
+        int flat = g_notch.clipScroll + vi;
+        if (flat >= static_cast<int>(idxs.size())) break;
+        int i = idxs[static_cast<size_t>(flat)];
+        ClipItem& c = g_notch.clips[static_cast<size_t>(i)];
+        int tx = pad + vi * (thumbW + thumbGap);
+        RECT thumb{tx, stripY, tx + thumbW, stripY + thumbH};
+        bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) || ActionHot(A_ClipDel, i);
+        bool selected = i == previewIdx;
+        if (c.kind == 1) {
+            Gdiplus::Bitmap* bmp = loadThumb(c.text);
+            if (bmp) {
+                drawCover(bmp, thumb, S(10));
+            } else {
+                theme::FillRound(dc, thumb, S(10), hot ? g_notch.cRaisedHover : g_notch.cRaised);
+                drawDocIcon(thumb);
+            }
+        } else if (c.kind == 2) {
+            theme::FillRound(dc, thumb, S(10), hot ? g_notch.cRaisedHover : g_notch.cRaised);
+            drawDocIcon(thumb);
+        } else {
+            theme::FillRound(dc, thumb, S(10), hot ? g_notch.cRaisedHover : g_notch.cRaised);
+            DrawNotchLabel(dc, firstLine(c.text),
+                           RECT{thumb.left + S(6), thumb.top + S(4), thumb.right - S(6), thumb.bottom - S(4)},
+                           g_notch.calmMeta, g_notch.cSecondary, 1);
+        }
+        if (selected) {
+            theme::StrokeRound(dc, thumb, S(10), kBlue, 1.5f);
+        } else if (hot) {
+            theme::StrokeRound(dc, thumb, S(10), g_notch.cMuted, 1.0f);
+        }
+        if (c.pinned && !hot) {
+            int r = S(8);
+            int bcx = thumb.right - S(5) - r, bcy = thumb.top + S(5) + r;
+            theme::FillEllipse(dc, RECT{bcx - r, bcy - r, bcx + r, bcy + r}, RGB(0x16, 0x16, 0x1A));
+            DrawNotchLabel(dc, L"\x2605", RECT{bcx - r, bcy - r, bcx + r, bcy + r},
+                           g_notch.calmMeta, kBlue, 1);
+        }
+        RegAction(thumb, A_ClipCopy, i);
     }
 }
 
@@ -5213,6 +5234,7 @@ void HandleInputDone(int kind, const std::wstring& rawText) {
     case IN_CLIP_SEARCH:
         g_notch.clipSearch = text;
         g_notch.clipScroll = 0;
+        g_notch.clipPreview = -1;
         break;
     case IN_CLIP_TEXT:
         if (!text.empty()) {
@@ -5401,6 +5423,7 @@ void HandleAction(int index) {
     case A_ClipFilter:
         g_notch.clipFilter = a.param;
         g_notch.clipScroll = 0;
+        g_notch.clipPreview = -1;
         break;
     case A_ClipSearch:
         ShowNotchInput(IN_CLIP_SEARCH, L"Search clipboard", g_notch.clipSearch.c_str());
@@ -5510,6 +5533,7 @@ void HandleAction(int index) {
         break;
     case A_ClipCopy: {
         if (a.param < 0 || a.param >= static_cast<int>(g_notch.clips.size())) return;
+        g_notch.clipPreview = a.param;
         ClipItem& c = g_notch.clips[static_cast<size_t>(a.param)];
         if (c.kind == 1) CopyImageFileToClipboard(c.text);
         else if (c.kind == 2) CopyFilesToClipboard({c.text});
@@ -5526,6 +5550,7 @@ void HandleAction(int index) {
     case A_ClipDel:
         if (a.param >= 0 && a.param < static_cast<int>(g_notch.clips.size())) {
             g_notch.clips.erase(g_notch.clips.begin() + a.param);
+            g_notch.clipPreview = -1;
             SaveNotchData();
         }
         break;
@@ -5534,6 +5559,7 @@ void HandleAction(int index) {
         for (auto& c : g_notch.clips) if (c.pinned) kept.push_back(c);
         g_notch.clips = std::move(kept);
         g_notch.clipScroll = 0;
+        g_notch.clipPreview = -1;
         SaveNotchData();
         break;
     }
