@@ -2551,7 +2551,7 @@ std::wstring LongDateText() {
 void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active, bool onGlass = false) {
     int cx = (r.left + r.right) / 2;
     int cy = (r.top + r.bottom) / 2;
-    auto SS = [](int v) { return theme::S(v / 2); };
+    auto SS = [](int v) { return theme::S((v * 4) / 5); };
     // On the frosted pill the glyphs flip dark-on-light for contrast.
     COLORREF ink = onGlass ? (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0xB5, 0xB5, 0xB5))
                            : (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0x99, 0x99, 0x99));
@@ -2661,7 +2661,7 @@ void DrawChrome(HDC dc, int width) {
         {SCR_TIMER, A_Tab, SCR_TIMER},
         {99, A_NavMenu, 0},
     };
-    int btnW = S(20), btnH = S(20), gap = S(8);
+    int btnW = S(22), btnH = S(22), gap = S(5);
     int clusterW = btnW * 4 + gap * 3 + S(4);
     RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(4)};
     // Frosted pill: no border/highlight — PresentFrame blends this fill
@@ -2686,7 +2686,7 @@ void DrawChrome(HDC dc, int width) {
     }
     // Top-right: battery + gear (Settings).
     int gearSize = S(24);
-    RECT gear{width - pad - gearSize, S(3), width - pad, S(3) + gearSize};
+    RECT gear{width - pad - gearSize, S(4), width - pad, S(4) + gearSize};
     g_notch.tabRects[SCR_SETTINGS] = gear;
     {
         bool hot = ActionHot(A_GearMenu, SCR_SETTINGS);
@@ -4183,7 +4183,7 @@ void PresentFrame(int w, int h) {
     // Frosted tabs pill: blur the notch panel rendered underneath (no
     // chrome), tint it, and composite it UNDER the icons — fully opaque,
     // so nothing behind the notch ever shows through the pill.
-    RECT glassCluster{S(18), S(3), S(18) + S(20) * 4 + S(8) * 3 + S(4), S(3) + S(20) + S(4)};
+    RECT glassCluster{S(18), S(3), S(18) + S(22) * 4 + S(5) * 3 + S(4), S(3) + S(22) + S(4)};
     bool hasGlass = g_notch.expanded && !g_notch.settings.light;
     if (hasGlass) {
         static HDC tmpDC = nullptr;
@@ -4216,9 +4216,11 @@ void PresentFrame(int w, int h) {
         }
         if (tmpDC && tmpBmp && tmpBits) {
             std::memset(tmpBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
+            auto savedActions = g_notch.actions;
             g_suppressChrome = true;
             RenderNotch(tmpDC, w, h, offsetX);
             g_suppressChrome = false;
+            g_notch.actions = savedActions;
             BYTE* src = static_cast<BYTE*>(tmpBits);
             BYTE* dst = static_cast<BYTE*>(g_notch.dibBits);
             int radius = 8;
@@ -4294,7 +4296,7 @@ void PresentFrame(int w, int h) {
             }
             // Redraw the cluster icons sharp on top of the frosted glass.
             static const int kScreens[4] = {SCR_HOME, SCR_CLIP, SCR_TIMER, 99};
-            int btnW2 = S(20), btnH2 = S(20), gap2 = S(8);
+            int btnW2 = S(22), btnH2 = S(22), gap2 = S(5);
             for (int i = 0; i < 4; ++i) {
                 int bx = offsetX + S(18) + S(2) + i * (btnW2 + gap2);
                 RECT btn{bx, S(5), bx + btnW2, S(5) + btnH2};
