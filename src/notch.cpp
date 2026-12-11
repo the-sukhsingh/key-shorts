@@ -2661,7 +2661,7 @@ void DrawChrome(HDC dc, int width) {
         {SCR_TIMER, A_Tab, SCR_TIMER},
         {99, A_NavMenu, 0},
     };
-    int btnW = S(30), btnH = S(30), gap = S(3);
+    int btnW = S(26), btnH = S(26), gap = S(2);
     int clusterW = btnW * 4 + gap * 3 + S(6);
     RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(6)};
     // Frosted pill: no border/highlight — PresentFrame blends this fill
@@ -2686,7 +2686,7 @@ void DrawChrome(HDC dc, int width) {
     }
     // Top-right: battery + gear (Settings).
     int gearSize = S(24);
-    RECT gear{width - pad - gearSize, S(9), width - pad, S(9) + gearSize};
+    RECT gear{width - pad - gearSize, S(7), width - pad, S(7) + gearSize};
     g_notch.tabRects[SCR_SETTINGS] = gear;
     {
         bool hot = ActionHot(A_GearMenu, SCR_SETTINGS);
@@ -4183,7 +4183,7 @@ void PresentFrame(int w, int h) {
     // Frosted tabs pill: blur the notch panel rendered underneath (no
     // chrome), tint it, and composite it UNDER the icons — fully opaque,
     // so nothing behind the notch ever shows through the pill.
-    RECT glassCluster{S(18), S(3), S(18) + S(30) * 4 + S(3) * 3 + S(6), S(3) + S(30) + S(6)};
+    RECT glassCluster{S(18), S(3), S(18) + S(26) * 4 + S(2) * 3 + S(6), S(3) + S(26) + S(6)};
     bool hasGlass = g_notch.expanded && !g_notch.settings.light;
     if (hasGlass) {
         static HDC tmpDC = nullptr;
@@ -4286,15 +4286,15 @@ void PresentFrame(int w, int h) {
                     const BYTE* b = &blurB[(static_cast<size_t>(yy) * gw + xx) * 4];
                     BYTE* o = dst + static_cast<size_t>(py) * winW * 4 +
                               static_cast<size_t>(offsetX + px2) * 4;
-                    o[0] = static_cast<BYTE>(b[0] * 0.62 + 225 * 0.38);
-                    o[1] = static_cast<BYTE>(b[1] * 0.62 + 232 * 0.38);
-                    o[2] = static_cast<BYTE>(b[2] * 0.62 + 245 * 0.38);
+                    o[0] = static_cast<BYTE>(b[0] * 0.78 + 215 * 0.22);
+                    o[1] = static_cast<BYTE>(b[1] * 0.78 + 222 * 0.22);
+                    o[2] = static_cast<BYTE>(b[2] * 0.78 + 235 * 0.22);
                     o[3] = 255;
                 }
             }
             // Redraw the cluster icons sharp on top of the frosted glass.
             static const int kScreens[4] = {SCR_HOME, SCR_CLIP, SCR_TIMER, 99};
-            int btnW2 = S(30), btnH2 = S(30), gap2 = S(3);
+            int btnW2 = S(26), btnH2 = S(26), gap2 = S(2);
             for (int i = 0; i < 4; ++i) {
                 int bx = offsetX + S(18) + S(3) + i * (btnW2 + gap2);
                 RECT btn{bx, S(6), bx + btnW2, S(6) + btnH2};
