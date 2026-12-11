@@ -2673,12 +2673,13 @@ void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active) {
         theme::FillEllipse(dc, RECT{cx - dr, cy - dr, cx + dr, cy + dr}, knock);
         return;
     }
-    if (screen == 99) {
-        int sq = SS(7), off2 = SS(4);
-        theme::FillRound(dc, RECT{cx - off2 - sq, cy - off2 - sq, cx - off2, cy - off2}, SS(2), ink);
-        theme::FillRound(dc, RECT{cx + off2, cy - off2 - sq, cx + off2 + sq, cy - off2}, SS(2), ink);
-        theme::FillRound(dc, RECT{cx - off2 - sq, cy + off2, cx - off2, cy + off2 + sq}, SS(2), ink);
-        theme::FillRound(dc, RECT{cx + off2, cy + off2, cx + off2 + sq, cy + off2 + sq}, SS(2), ink);
+    if (screen == 99) { // menu: bold 2x2 grid, bottom-right square accented
+        int sq = S(6), off2 = S(3);
+        COLORREF accentSq = active ? ink : RGB(0x3E, 0x63, 0x96);
+        theme::FillRound(dc, RECT{cx - off2 - sq, cy - off2 - sq, cx - off2, cy - off2}, S(2), ink);
+        theme::FillRound(dc, RECT{cx + off2, cy - off2 - sq, cx + off2 + sq, cy - off2}, S(2), ink);
+        theme::FillRound(dc, RECT{cx - off2 - sq, cy + off2, cx - off2, cy + off2 + sq}, S(2), ink);
+        theme::FillRound(dc, RECT{cx + off2, cy + off2, cx + off2 + sq, cy + off2 + sq}, S(2), accentSq);
         return;
     }
     if (screen == SCR_PLAN) {
@@ -2733,13 +2734,13 @@ void DrawChrome(HDC dc, int width) {
         {SCR_TIMER, A_Tab, SCR_TIMER},
         {99, A_NavMenu, 0},
     };
-    int btnW = S(32), btnH = S(32), gap = S(4);
-    int clusterW = btnW * 4 + gap * 3 + S(10);
-    RECT cluster{pad, S(7), pad + clusterW, S(7) + btnH + S(8)};
+    int btnW = S(30), btnH = S(30), gap = S(3);
+    int clusterW = btnW * 4 + gap * 3 + S(6);
+    RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(6)};
     theme::FillRound(dc, cluster, (cluster.bottom - cluster.top) / 2, RGB(0x16, 0x16, 0x16));
     for (int i = 0; i < 4; ++i) {
-        int bx = cluster.left + S(5) + i * (btnW + gap);
-        RECT btn{bx, cluster.top + S(4), bx + btnW, cluster.bottom - S(4)};
+        int bx = cluster.left + S(3) + i * (btnW + gap);
+        RECT btn{bx, cluster.top + S(3), bx + btnW, cluster.bottom - S(3)};
         if (kCluster[i].screen >= 0 && kCluster[i].screen < kScreenCount) {
             g_notch.tabRects[kCluster[i].screen] = btn;
         }
@@ -2756,7 +2757,7 @@ void DrawChrome(HDC dc, int width) {
     }
     // Top-right: battery + gear (Settings).
     int gearSize = S(24);
-    RECT gear{width - pad - gearSize, S(13), width - pad, S(13) + gearSize};
+    RECT gear{width - pad - gearSize, S(9), width - pad, S(9) + gearSize};
     g_notch.tabRects[SCR_SETTINGS] = gear;
     {
         bool hot = ActionHot(A_GearMenu, SCR_SETTINGS);
