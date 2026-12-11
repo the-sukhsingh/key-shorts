@@ -3196,24 +3196,35 @@ void PaintTimer(HDC dc, int width, int height) {
 void PaintClipboard(HDC dc, int width, int height) {
     int pad = S(18);
     int bottom = height - S(14);
-    // Header: title + count chip left; left-aligned search pill (icon at
-    // its left edge, clear button appears with a query) and uniform ghost
-    // icon buttons right, all on one baseline.
-    DrawNotchLabel(dc, L"Clipboard", RECT{pad, S(46), pad + S(120), S(78)}, SerifFont(), g_notch.cText, 0);
+    // Header row 1: leading clipboard tile + title + count chip, then a
+    // wide left-aligned search pill stretching to the right edge.
+    {
+        RECT tile0{pad, S(48), pad + S(30), S(48) + S(30)};
+        theme::FillRound(dc, tile0, S(8), g_notch.cRaised);
+        int gw = S(15), gh = S(19);
+        int gx = (tile0.left + tile0.right) / 2 - gw / 2;
+        int gy = (tile0.top + tile0.bottom) / 2 - gh / 2;
+        theme::StrokeRound(dc, RECT{gx, gy, gx + gw, gy + gh}, S(3), g_notch.cSecondary, 1.2f);
+        int clipW = S(8);
+        int clipX = (tile0.left + tile0.right) / 2 - clipW / 2;
+        theme::FillRound(dc, RECT{clipX, gy - S(2), clipX + clipW, gy + S(4)}, S(2), g_notch.cSecondary);
+        Gdiplus::Graphics gg(dc);
+        gg.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::Pen gp(ToGdiColor(g_notch.cSecondary), 1.2f);
+        gg.DrawLine(&gp, Gdiplus::Point(gx + S(3), gy + S(8)), Gdiplus::Point(gx + gw - S(3), gy + S(8)));
+        gg.DrawLine(&gp, Gdiplus::Point(gx + S(3), gy + S(12)), Gdiplus::Point(gx + gw - S(6), gy + S(12)));
+    }
+    DrawNotchLabel(dc, L"Clipboard", RECT{pad + S(38), S(46), pad + S(150), S(78)}, SerifFont(), g_notch.cText, 0);
     if (!g_notch.clips.empty()) {
         std::wstring cnt = std::to_wstring(g_notch.clips.size());
         SIZE csz = theme::MeasureText(dc, cnt, g_notch.calmMeta);
         int chipW = S(csz.cx) + S(18);
-        RECT chip{pad + S(106), S(54), pad + S(106) + chipW, S(54) + S(18)};
+        RECT chip{pad + S(142), S(54), pad + S(142) + chipW, S(54) + S(18)};
         theme::FillRound(dc, chip, S(9), g_notch.cRaised);
         DrawNotchLabel(dc, cnt, chip, g_notch.calmMeta, g_notch.cSecondary, 1);
     }
-    int iconBtn = S(30);
-    RECT clearBtn{width - pad - iconBtn, S(48), width - pad, S(48) + iconBtn};
-    RECT addBtn{clearBtn.left - S(6) - iconBtn, S(48), clearBtn.left - S(6), S(48) + iconBtn};
-    RECT filesBtn{addBtn.left - S(6) - iconBtn, S(48), addBtn.left - S(6), S(48) + iconBtn};
-    RECT search{pad + S(168), S(48), filesBtn.left - S(12), S(48) + S(30)};
-    if (search.right < search.left + S(90)) search.left = pad + S(140);
+    RECT search{pad + S(206), S(48), width - pad, S(48) + S(30)};
+    if (search.right < search.left + S(90)) search.left = pad + S(150);
     theme::FillRound(dc, search, S(15),
                        ActionHot(A_ClipSearch, 0) ? g_notch.cRaisedHover : g_notch.cRaised);
     DrawNotchLabel(dc, L"\x2315", RECT{search.left + S(7), search.top, search.left + S(27), search.bottom},
@@ -3231,19 +3242,6 @@ void PaintClipboard(HDC dc, int width, int height) {
                        ch ? RGB(0xF0, 0x6A, 0x6A) : g_notch.cMuted, 1);
         RegAction(clearSearch, A_ClipSearchClear, 0);
     }
-    struct Ghost { const wchar_t* glyph; RECT rc; int kind; int param; COLORREF hotColor; };
-    const Ghost ghosts[3] = {
-        {L"\x2197", filesBtn, A_Tab, SCR_FILES, g_notch.cText},
-        {L"+", addBtn, A_ClipAddText, 0, g_notch.cText},
-        {L"\xD7", clearBtn, A_ClipClear, 0, RGB(0xF0, 0x6A, 0x6A)},
-    };
-    for (auto& gh : ghosts) {
-        bool hot = ActionHot(gh.kind, gh.param);
-        if (hot) theme::FillRound(dc, gh.rc, S(9), g_notch.cRaisedHover);
-        DrawNotchLabel(dc, gh.glyph, gh.rc, g_notch.calmBodyBold,
-                       hot ? gh.hotColor : g_notch.cSecondary, 1);
-        RegAction(gh.rc, gh.kind, gh.param);
-    }
 
     // Filter segmented control: one raised track, the active segment is a
     // white pill with dark text (name + small count).
@@ -3257,7 +3255,7 @@ void PaintClipboard(HDC dc, int width, int height) {
         else if (c.kind == 1) counts[3]++;
         else counts[4]++;
     }
-    int segY = S(88), segH = S(28), segPad = S(13);
+    int segY = S(88), segH = S(28), segPad = S(10);
     int nameWs[5], countWs[5], segWs[5], segTotal = 0;
     for (int i = 0; i < 5; ++i) {
         // Measure every name bold so segment widths never shift on switch.
@@ -3293,17 +3291,29 @@ void PaintClipboard(HDC dc, int width, int height) {
         fx += segWs[i];
     }
     {
-        // Quiet hint in the segmented row's empty right side.
-        std::wstring hint = L"Click a clip to copy";
-        SIZE hsz = theme::MeasureText(dc, hint, g_notch.calmMeta);
-        int hintW = S(hsz.cx) + S(8);
-        int hintX = width - pad - hintW;
-        if (hintX > pad + segTotal + S(16)) {
-            DrawNotchLabel(dc, hint, RECT{hintX, segY, width - pad, segY + segH},
-                           g_notch.calmMeta, g_notch.cMuted, 2);
+        // Labeled actions at the filter row's right end.
+        struct Row2Btn { const wchar_t* label; int kind; int param; int style; };
+        static const Row2Btn row2Btns[3] = {
+            {L"Files", A_Tab, SCR_FILES, 0},
+            {L"Add", A_ClipAddText, 0, 0},
+            {L"Clear", A_ClipClear, 0, 2},
+        };
+        int bw[3], totalW = 0;
+        for (int i = 0; i < 3; ++i) {
+            SIZE bsz = theme::MeasureText(dc, row2Btns[i].label, g_notch.calmBody);
+            bw[i] = S(bsz.cx) + S(18);
+            totalW += bw[i] + S(6);
         }
-    }
-    int hairY = segY + segH + S(10);
+        totalW -= S(6);
+        int bx = width - pad - totalW;
+        if (bx > pad + segTotal + S(12)) {
+            for (int i = 0; i < 3; ++i) {
+                Btn(dc, RECT{bx, segY + S(2), bx + bw[i], segY + segH - S(2)},
+                    row2Btns[i].label, row2Btns[i].kind, row2Btns[i].param, row2Btns[i].style);
+                bx += bw[i] + S(6);
+            }
+        }
+    }    int hairY = segY + segH + S(10);
     theme::FillSolid(dc, RECT{pad, hairY, width - pad, hairY + 1}, g_notch.cHairline);
     int contentY = hairY + S(10);
 
@@ -5083,6 +5093,7 @@ void OnAnimTick() {
 }
 
 std::wstring g_ownClipText;
+std::wstring g_ownClipPath; // image path / first file path we copied ourselves
 ULONGLONG g_ownClipTick = 0;
 
 bool CopyTextToClipboard(const std::wstring& text) {
@@ -5103,6 +5114,8 @@ bool CopyTextToClipboard(const std::wstring& text) {
 }
 
 bool CopyImageFileToClipboard(const std::wstring& path) {
+    g_ownClipPath = path;
+    g_ownClipTick = GetTickCount64();
     Gdiplus::Bitmap bmp(path.c_str());
     if (bmp.GetLastStatus() != Gdiplus::Ok) return false;
     HBITMAP hbitmap = nullptr;
@@ -5119,6 +5132,8 @@ bool CopyImageFileToClipboard(const std::wstring& path) {
 }
 
 bool CopyFilesToClipboard(const std::vector<std::wstring>& paths) {
+    g_ownClipPath = paths.empty() ? L"" : paths[0];
+    g_ownClipTick = GetTickCount64();
     size_t total = sizeof(DROPFILES);
     for (auto& p : paths) total += (p.size() + 1) * sizeof(wchar_t);
     total += sizeof(wchar_t);
@@ -6041,10 +6056,15 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                 if (count > 0) {
                     wchar_t buf[MAX_PATH]{};
                     DragQueryFileW(drop, 0, buf, MAX_PATH);
-                    item.kind = 2;
-                    item.text = buf;
-                    item.extra = std::to_wstring(count) + L" file(s)";
-                    have = true;
+                    // Ignore our own re-copy from the strip/preview: it must
+                    // not come back as a duplicate front entry.
+                    bool ownCopy = g_ownClipPath == buf && GetTickCount64() - g_ownClipTick < 2000;
+                    if (!ownCopy) {
+                        item.kind = 2;
+                        item.text = buf;
+                        item.extra = std::to_wstring(count) + L" file(s)";
+                        have = true;
+                    }
                 }
             }
         }
@@ -6053,8 +6073,27 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             if (hbitmap) {
                 Gdiplus::Bitmap bmp(hbitmap, nullptr);
                 if (bmp.GetLastStatus() == Gdiplus::Ok) {
+                    // Ignore our own re-copy (strip/preview click): the same
+                    // image must not be saved again as a duplicate clip.
+                    bool ownCopy = false;
+                    if (!g_ownClipPath.empty() && GetTickCount64() - g_ownClipTick < 2000) {
+                        Gdiplus::Bitmap srcBmp(g_ownClipPath.c_str());
+                        UINT bw2 = bmp.GetWidth(), bh2 = bmp.GetHeight();
+                        if (srcBmp.GetLastStatus() == Gdiplus::Ok &&
+                            srcBmp.GetWidth() == bw2 && srcBmp.GetHeight() == bh2 && bw2 && bh2) {
+                            auto samePx = [&](int px, int py) {
+                                Gdiplus::Color a, b;
+                                if (srcBmp.GetPixel(px, py, &a) != Gdiplus::Ok ||
+                                    bmp.GetPixel(px, py, &b) != Gdiplus::Ok) return false;
+                                return a.GetR() == b.GetR() && a.GetG() == b.GetG() && a.GetB() == b.GetB();
+                            };
+                            ownCopy = samePx(0, 0) && samePx(static_cast<int>(bw2) - 1, 0) &&
+                                      samePx(0, static_cast<int>(bh2) - 1) &&
+                                      samePx(static_cast<int>(bw2) / 2, static_cast<int>(bh2) / 2);
+                        }
+                    }
                     CLSID encoder{};
-                    if (GetEncoderClsid(L"image/png", &encoder) >= 0) {
+                    if (!ownCopy && GetEncoderClsid(L"image/png", &encoder) >= 0) {
                         EnsureDir(AppDataDir());
                         wchar_t name[64]{};
                         swprintf_s(name, L"\\clip_%llu.png", static_cast<unsigned long long>(item.tick));
@@ -6091,9 +6130,26 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         CloseClipboard();
         if (have) {
-            bool dupFront = !g_notch.clips.empty() && g_notch.clips.front().kind == item.kind &&
-                            g_notch.clips.front().text == item.text;
-            if (!dupFront) {
+            // Re-copying an existing text/file clip moves it to the front
+            // instead of adding a duplicate entry.
+            int dupAt = -1;
+            if (item.kind != 1) {
+                for (int i = 0; i < static_cast<int>(g_notch.clips.size()); ++i) {
+                    if (g_notch.clips[static_cast<size_t>(i)].kind == item.kind &&
+                        g_notch.clips[static_cast<size_t>(i)].text == item.text) { dupAt = i; break; }
+                }
+            }
+            if (dupAt == 0) {
+                // Already at the front: nothing changes.
+            } else if (dupAt > 0) {
+                ClipItem dup = g_notch.clips[static_cast<size_t>(dupAt)];
+                dup.extra = item.extra;
+                dup.tick = item.tick;
+                g_notch.clips.erase(g_notch.clips.begin() + dupAt);
+                g_notch.clips.insert(g_notch.clips.begin(), std::move(dup));
+                SaveNotchData();
+                g_notch.clipToastUntil = GetTickCount64() + 1800;
+            } else {
                 g_notch.clips.insert(g_notch.clips.begin(), std::move(item));
                 while (g_notch.clips.size() > 50) {
                     int rm = -1;
