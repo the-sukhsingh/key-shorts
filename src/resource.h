@@ -13,6 +13,7 @@
 #define IDC_MASTER     1007
 #define IDC_STARTUP    1008
 #define IDC_LIST       1009
+#define IDC_NOTCH      1013
 #define IDC_STATUS     1010
 #define IDC_TITLE      1011
 #define IDC_SUBTITLE   1012
@@ -45,8 +46,15 @@
 #define IDM_EXIT          2005
 #define IDM_RELOAD        2006
 #define IDM_CONFIGFOLDER  2007
+#define IDM_NOTCHCENTER   2008
 
 // Private messages
 #define WM_APP_TRAY      (WM_APP + 1)
 #define WM_APP_SHOW      (WM_APP + 2)
 #define WM_APP_CAPTURED  (WM_APP + 3)
+#define WM_APP_NOTCHCENTER (WM_APP + 5)
+#define WM_APP_NOTCHMOVED  (WM_APP + 6)
+#define WM_APP_NOTCHLAUNCH (WM_APP + 7)
+#define WM_APP_NOTCHHIDE   (WM_APP + 8)
+#define IDM_NOTCHHIDE      2009
+#define IDM_NOTCHLAUNCH    2010
