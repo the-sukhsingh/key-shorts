@@ -17,6 +17,7 @@
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
+#include <dwmapi.h>
 
 template <typename T>
 struct ComPtr {
@@ -2661,25 +2662,9 @@ void DrawChrome(HDC dc, int width) {
     int btnW = S(30), btnH = S(30), gap = S(3);
     int clusterW = btnW * 4 + gap * 3 + S(6);
     RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(6)};
+    // Frosted pill: no border/highlight — PresentFrame blends this fill
+    // toward translucent white and DWM blurs the backdrop behind it.
     theme::FillRound(dc, cluster, (cluster.bottom - cluster.top) / 2, RGB(0x2E, 0x2E, 0x33));
-    // Solid pill on top of the notch with a subtle specular rim; fully
-    // opaque so nothing behind the panel shows through.
-    {
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::GraphicsPath rimPath;
-        AddRoundPath(rimPath, RECT{cluster.left + 1, cluster.top + 1, cluster.right - 1, cluster.bottom - 1},
-                     (cluster.bottom - cluster.top) / 2 - 1);
-        Gdiplus::Pen rimPen(AlphaColor(RGB(255, 255, 255), 34), 1.0f);
-        g.DrawPath(&rimPen, &rimPath);
-        Gdiplus::Pen topPen(AlphaColor(RGB(255, 255, 255), 95), 1.2f);
-        int tx0 = cluster.left + (cluster.right - cluster.left) * 18 / 100;
-        int tx1 = cluster.left + (cluster.right - cluster.left) * 82 / 100;
-        g.DrawLine(&topPen, Gdiplus::PointF(static_cast<Gdiplus::REAL>(tx0),
-                                            static_cast<Gdiplus::REAL>(cluster.top + 1)),
-                   Gdiplus::PointF(static_cast<Gdiplus::REAL>(tx1),
-                                   static_cast<Gdiplus::REAL>(cluster.top + 1)));
-    }
     for (int i = 0; i < 4; ++i) {
         int bx = cluster.left + S(3) + i * (btnW + gap);
         RECT btn{bx, cluster.top + S(3), bx + btnW, cluster.bottom - S(3)};
@@ -4193,6 +4178,37 @@ void PresentFrame(int w, int h) {
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
 
+    // Frosted tabs pill: lighten toward white and drop alpha inside the
+    // cluster's rounded rect so DWM blur-behind frosts the backdrop.
+    RECT glassCluster{S(18), S(3), S(18) + S(30) * 4 + S(3) * 3 + S(6), S(3) + S(30) + S(6)};
+    bool hasGlass = g_notch.expanded && !g_notch.settings.light;
+    if (hasGlass) {
+        auto inRound = [](int px, int py, const RECT& rc, int rad) {
+            if (px < rc.left || px >= rc.right || py < rc.top || py >= rc.bottom) return false;
+            int cxL = rc.left + rad, cxR = rc.right - rad;
+            int cyT = rc.top + rad, cyB = rc.bottom - rad;
+            int ccx = px < cxL ? cxL : (px >= cxR ? cxR : px);
+            int ccy = py < cyT ? cyT : (py >= cyB ? cyB : py);
+            int dx = px - ccx, dy = py - ccy;
+            return dx * dx + dy * dy <= rad * rad;
+        };
+        int clusterRad = (glassCluster.bottom - glassCluster.top) / 2;
+        BYTE* gbits = static_cast<BYTE*>(g_notch.dibBits);
+        int gstride = winW * 4;
+        for (int yy = glassCluster.top; yy < glassCluster.bottom && yy < h; ++yy) {
+            BYTE* row = gbits + static_cast<size_t>(yy) * static_cast<size_t>(gstride);
+            for (int xx = glassCluster.left; xx < glassCluster.right && xx < w; ++xx) {
+                if (!inRound(xx, yy, glassCluster, clusterRad)) continue;
+                BYTE* px = row + static_cast<size_t>(offsetX + xx) * 4;
+                if (px[3] == 0) continue;
+                px[0] = static_cast<BYTE>(px[0] * 0.86 + 255 * 0.14);
+                px[1] = static_cast<BYTE>(px[1] * 0.86 + 255 * 0.14);
+                px[2] = static_cast<BYTE>(px[2] * 0.86 + 255 * 0.14);
+                px[3] = 200;
+            }
+        }
+    }
+
     // UpdateLayeredWindow wants premultiplied alpha (pill region only).
     BYTE* bits = static_cast<BYTE*>(g_notch.dibBits);
     int stride = winW * 4;
@@ -4225,6 +4241,34 @@ void PresentFrame(int w, int h) {
     if (region) {
         OffsetRgn(region, offsetX, 0);
         SetWindowRgn(hwnd, region, TRUE);
+    }
+
+    // DWM backdrop blur behind the frosted tabs pill (recomputed on change).
+    {
+        static RECT lastBlur{-1, -1, -1, -1};
+        static bool lastBlurOn = false;
+        RECT blurRect = glassCluster;
+        blurRect.left += offsetX;
+        blurRect.right += offsetX;
+        bool wantBlur = hasGlass;
+        bool changed = wantBlur != lastBlurOn ||
+                       (wantBlur && memcmp(&blurRect, &lastBlur, sizeof(RECT)) != 0);
+        if (changed) {
+            lastBlurOn = wantBlur;
+            lastBlur = blurRect;
+            HRGN blurRgn = wantBlur
+                               ? CreateRoundRectRgn(blurRect.left, blurRect.top, blurRect.right,
+                                                    blurRect.bottom, blurRect.bottom - blurRect.top,
+                                                    blurRect.bottom - blurRect.top)
+                               : CreateRectRgn(0, 0, 0, 0);
+            DWM_BLURBEHIND bb{};
+            bb.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+            bb.fEnable = TRUE;
+            bb.hRgnBlur = blurRgn;
+            bb.fTransitionOnMaximized = FALSE;
+            DwmEnableBlurBehindWindow(hwnd, &bb);
+            if (blurRgn) DeleteObject(blurRgn);
+        }
     }
 
     POINT dst{x, monitor.top};
