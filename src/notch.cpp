@@ -3339,37 +3339,37 @@ void PaintClipboard(HDC dc, int width, int height) {
     // wide left-aligned search pill stretching to the right edge.
     {
         RECT tile0{pad, S(48), pad + S(30), S(48) + S(30)};
-        theme::FillRound(dc, tile0, S(8), g_notch.cRaised);
-        int gw = S(15), gh = S(19);
+        theme::FillRound(dc, tile0, S(8), g_notch.cRaisedHover);
+        int gw = S(17), gh = S(22);
         int gx = (tile0.left + tile0.right) / 2 - gw / 2;
         int gy = (tile0.top + tile0.bottom) / 2 - gh / 2;
-        theme::StrokeRound(dc, RECT{gx, gy, gx + gw, gy + gh}, S(3), g_notch.cSecondary, 1.2f);
-        int clipW = S(8);
+        theme::StrokeRound(dc, RECT{gx, gy, gx + gw, gy + gh}, S(3), g_notch.cSecondary, 1.6f);
+        int clipW = S(9);
         int clipX = (tile0.left + tile0.right) / 2 - clipW / 2;
-        theme::FillRound(dc, RECT{clipX, gy - S(2), clipX + clipW, gy + S(4)}, S(2), g_notch.cSecondary);
+        theme::FillRound(dc, RECT{clipX, gy - S(2), clipX + clipW, gy + S(5)}, S(2), g_notch.cSecondary);
         Gdiplus::Graphics gg(dc);
         gg.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::Pen gp(ToGdiColor(g_notch.cSecondary), 1.2f);
+        Gdiplus::Pen gp(ToGdiColor(g_notch.cSecondary), 1.6f);
         gg.DrawLine(&gp, Gdiplus::Point(gx + S(3), gy + S(8)), Gdiplus::Point(gx + gw - S(3), gy + S(8)));
         gg.DrawLine(&gp, Gdiplus::Point(gx + S(3), gy + S(12)), Gdiplus::Point(gx + gw - S(6), gy + S(12)));
     }
     DrawNotchLabel(dc, L"Clipboard", RECT{pad + S(38), S(46), pad + S(150), S(78)}, SerifFont(), g_notch.cText, 0);
     if (!g_notch.clips.empty()) {
-        std::wstring cnt = std::to_wstring(g_notch.clips.size());
-        SIZE csz = theme::MeasureText(dc, cnt, g_notch.calmMeta);
-        int chipW = S(csz.cx) + S(18);
-        RECT chip{pad + S(142), S(54), pad + S(142) + chipW, S(54) + S(18)};
-        theme::FillRound(dc, chip, S(9), g_notch.cRaised);
-        DrawNotchLabel(dc, cnt, chip, g_notch.calmMeta, g_notch.cSecondary, 1);
+        SIZE tsz = theme::MeasureText(dc, L"Clipboard", SerifFont());
+        int cntX = pad + S(38) + S(tsz.cx) + S(8);
+        DrawNotchLabel(dc, std::to_wstring(g_notch.clips.size()) + L" items",
+                       RECT{cntX, S(58), cntX + S(70), S(76)},
+                       g_notch.calmMeta, g_notch.cMuted, 0);
     }
-    RECT search{width - pad - S(240), S(48), width - pad, S(48) + S(26)};
+    RECT search{width - pad - S(240), S(48), width - pad, S(48) + S(28)};
     bool editingSearch = g_notch.clipEditSearch;
-    theme::FillRound(dc, search, S(13),
+    theme::FillRound(dc, search, S(14),
                        (editingSearch || ActionHot(A_ClipSearch, 0)) ? g_notch.cRaisedHover
                                                                      : g_notch.cRaised);
-    if (editingSearch) theme::StrokeRound(dc, search, S(13), kBlue, 1.2f);
+    theme::StrokeRound(dc, search, S(14), g_notch.cHairline, 1.0f);
+    if (editingSearch) theme::StrokeRound(dc, search, S(14), kBlue, 1.2f);
     DrawNotchLabel(dc, L"\x2315", RECT{search.left + S(6), search.top, search.left + S(24), search.bottom},
-                   g_notch.calmBody, g_notch.cMuted, 1);
+                   g_notch.calmBody, g_notch.cSecondary, 1);
     bool hasQuery = !g_notch.clipSearch.empty();
     if (editingSearch) {
         // Inline editing: draft text + blinking caret, clipped to the pill.
@@ -3423,7 +3423,7 @@ void PaintClipboard(HDC dc, int width, int height) {
     static const FT kFilters[5] = {{L"All", 0}, {L"Pinned", 1}, {L"Text", 2}, {L"Images", 3}, {L"Files", 4}};
     // Equal-width segments with centered labels and no counts (the total
     // already sits in the title chip) for a clean segmented-control look.
-    int segY = S(88), segH = S(28), segPad = S(9);
+    int segY = S(88), segH = S(26), segPad = S(9);
     int nameW = 0;
     for (int i = 0; i < 5; ++i) {
         // Measure every name bold; MeasureText reports at logical scale,
@@ -3433,44 +3433,54 @@ void PaintClipboard(HDC dc, int width, int height) {
     }
     int segW = nameW + segPad * 2;
     int segTotal = segW * 5;
-    theme::FillRound(dc, RECT{pad, segY, pad + segTotal, segY + segH}, segH / 2, g_notch.cRaised);
+    theme::FillRound(dc, RECT{pad, segY, pad + segTotal, segY + segH}, segH / 2, g_notch.cRaisedHover);
+    COLORREF segActiveBg = g_notch.settings.light ? RGB(0x17, 0x17, 0x1A) : RGB(0xF5, 0xF5, 0xF7);
+    COLORREF segActiveFg = g_notch.settings.light ? RGB(0xF5, 0xF5, 0xF7) : RGB(0x14, 0x14, 0x16);
+    COLORREF segHoverBg = g_notch.settings.light ? RGB(0xFF, 0xFF, 0xFF) : RGB(0x2A, 0x2A, 0x30);
     int fx = pad;
     for (int i = 0; i < 5; ++i) {
         bool on = g_notch.clipFilter == kFilters[i].f;
         RECT seg{fx, segY, fx + segW, segY + segH};
         RECT pill{seg.left + S(2), seg.top + S(2), seg.right - S(2), seg.bottom - S(2)};
         if (on) {
-            theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, RGB(0xF5, 0xF5, 0xF7));
+            theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, segActiveBg);
         } else if (ActionHot(A_ClipFilter, kFilters[i].f)) {
-            theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, g_notch.cRaisedHover);
+            theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, segHoverBg);
         }
         DrawNotchLabel(dc, kFilters[i].name, seg,
                        on ? g_notch.calmBodyBold : g_notch.calmBody,
-                       on ? RGB(0x14, 0x14, 0x16) : g_notch.cSecondary, 1);
+                       on ? segActiveFg : g_notch.cSecondary, 1);
         RegAction(seg, A_ClipFilter, kFilters[i].f);
         fx += segW;
     }
     {
-        // Labeled actions at the filter row's right end.
-        struct Row2Btn { const wchar_t* label; int kind; int param; int style; };
+        // Ghost text actions at the filter row's right end (no pill fill;
+        // a soft highlight appears only on hover).
+        struct Row2Btn { const wchar_t* label; int kind; int param; bool danger; };
         static const Row2Btn row2Btns[3] = {
-            {L"Files", A_Tab, SCR_FILES, 0},
-            {L"Add", A_ClipAddText, 0, 0},
-            {L"Clear", A_ClipClear, 0, 2},
+            {L"Files", A_Tab, SCR_FILES, false},
+            {L"Add", A_ClipAddText, 0, false},
+            {L"Clear", A_ClipClear, 0, true},
         };
         int bw[3], totalW = 0;
         for (int i = 0; i < 3; ++i) {
             SIZE bsz = theme::MeasureText(dc, row2Btns[i].label, g_notch.calmBody);
-            bw[i] = S(bsz.cx) + S(18);
-            totalW += bw[i] + S(6);
+            bw[i] = S(bsz.cx) + S(20);
+            totalW += bw[i] + S(4);
         }
-        totalW -= S(6);
+        totalW -= S(4);
         int bx = width - pad - totalW;
         if (bx > pad + segTotal + S(12)) {
             for (int i = 0; i < 3; ++i) {
-                Btn(dc, RECT{bx, segY + S(2), bx + bw[i], segY + segH - S(2)},
-                    row2Btns[i].label, row2Btns[i].kind, row2Btns[i].param, row2Btns[i].style);
-                bx += bw[i] + S(6);
+                RECT br{bx, segY, bx + bw[i], segY + segH};
+                bool hot = ActionHot(row2Btns[i].kind, row2Btns[i].param);
+                if (hot) theme::FillRound(dc, br, S(8), g_notch.cRaisedHover);
+                COLORREF fg = row2Btns[i].danger
+                                  ? (hot ? RGB(0xF0, 0x6A, 0x6A) : g_notch.cMuted)
+                                  : (hot ? g_notch.cText : g_notch.cSecondary);
+                DrawNotchLabel(dc, row2Btns[i].label, br, g_notch.calmBody, fg, 1);
+                RegAction(br, row2Btns[i].kind, row2Btns[i].param);
+                bx += bw[i] + S(4);
             }
         }
     }    int hairY = segY + segH + S(10);
