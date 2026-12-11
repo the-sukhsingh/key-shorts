@@ -4861,6 +4861,9 @@ void OnAnimTick() {
             g_notch.curW = g_notch.toW;
             g_notch.curH = g_notch.toH;
             g_notch.animating = false;
+            // A screen switch during this animation skipped its retarget;
+            // sync to the current screen/view now that we can animate again.
+            RetargetToTarget();
         } else {
             double e = EaseOutBack(t);
             g_notch.curW = g_notch.fromW + (g_notch.toW - g_notch.fromW) * e;
@@ -4922,6 +4925,7 @@ void OnAnimTick() {
 
     if (g_notch.transitioning && now - g_notch.transStart >= 240) {
         g_notch.transitioning = false;
+        RetargetToTarget();
     }
 
     {
