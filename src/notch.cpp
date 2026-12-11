@@ -475,6 +475,7 @@ struct Notch {
 
     Hit hoverHit = Hit::None;
     bool refreshing = false;
+    ULONGLONG refreshStartedTick = 0;
 
     double eqCur[5] = {0.5, 0.5, 0.5, 0.5, 0.5};
     ULONGLONG eqLastTick = 0;
@@ -494,6 +495,7 @@ using SessionManager = winrt::Windows::Media::Control::GlobalSystemMediaTranspor
 using Session = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
 using PlaybackStatus = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 Session g_session{nullptr};
+SessionManager g_manager{nullptr};
 #endif
 
 int S(int value) {
@@ -4483,24 +4485,45 @@ std::wstring FriendlyApp(const std::wstring& raw) {
 }
 
 winrt::fire_and_forget RefreshMusicAsync() {
-    if (g_notch.refreshing) co_return;
+    if (g_notch.refreshing) {
+        // Watchdog: a wedged SMTC broker can hang RequestAsync forever;
+        // abandon the stuck refresh so polling can resume later.
+        if (GetTickCount64() - g_notch.refreshStartedTick < 6000) co_return;
+    }
     g_notch.refreshing = true;
+    g_notch.refreshStartedTick = GetTickCount64();
     try {
-        auto manager = co_await SessionManager::RequestAsync();
+        if (!g_manager) g_manager = co_await SessionManager::RequestAsync();
+        auto manager = g_manager;
         Session session{nullptr};
-        session = manager.GetCurrentSession();
-        if (!session) {
+        {
+            // Score every session instead of trusting GetCurrentSession():
+            // the "current" session is often an empty/stopped browser or
+            // system session while Spotify is actually playing elsewhere.
+            Session current = manager.GetCurrentSession();
             auto sessions = manager.GetSessions();
+            int bestScore = -1;
             for (uint32_t i = 0; i < sessions.Size(); ++i) {
                 Session candidate = sessions.GetAt(i);
                 auto status = candidate.GetPlaybackInfo().PlaybackStatus();
-                if (status == PlaybackStatus::Playing || status == PlaybackStatus::Paused ||
-                    status == PlaybackStatus::Changing) {
-                    session = candidate;
-                    break;
+                int score = 0;
+                if (status == PlaybackStatus::Playing) score = 300;
+                else if (status == PlaybackStatus::Changing) score = 200;
+                else if (status == PlaybackStatus::Paused) score = 100;
+                if (current && candidate == current) score += 10;
+                if (score > 0) {
+                    try {
+                        auto props = co_await candidate.TryGetMediaPropertiesAsync();
+                        if (!props.Title().empty()) score += 1000;
+                    } catch (...) {
+                    }
                 }
-                if (!session) session = candidate;
+                if (score > bestScore) {
+                    bestScore = score;
+                    session = candidate;
+                }
             }
+            if (!session) session = current;
         }
 
         MusicState next;
@@ -4627,6 +4650,7 @@ winrt::fire_and_forget RefreshMusicAsync() {
                          trackChanged ? 1 : 0, wasPlaying ? 0 : 1);
         }
     } catch (...) {
+        g_manager = nullptr;
         g_notch.refreshing = false;
         if (g_notch.hwnd) PostMessageW(g_notch.hwnd, kNotchRefresh, 0, 0);
         co_return;
