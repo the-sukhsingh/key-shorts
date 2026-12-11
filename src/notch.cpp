@@ -1920,8 +1920,8 @@ HRGN ShapeRegion(int w, int h, int rTop, int rBottom, int dilate) {
 
 int ScreenHeightLogical(int scr) {
     switch (scr) {
-    case SCR_HOME: return 224;
-    case SCR_MUSIC: return 224;
+    case SCR_HOME: return 196;
+    case SCR_MUSIC: return 196;
     case SCR_TIMER: return 336;
     case SCR_CLIP: return 356;
     case SCR_FILES: return 336;
@@ -1940,7 +1940,7 @@ int ScreenHeightLogical(int scr) {
 double ExpandedWidth() {
     // Song home is narrower (video music-panel proportions); all-menus
     // grid and every other screen use the full panel width.
-    if (g_notch.screen == SCR_HOME && g_notch.homeView == 0) return static_cast<double>(S(520));
+    if (g_notch.screen == SCR_HOME && g_notch.homeView == 0) return static_cast<double>(S(460));
     return static_cast<double>(S(kPanelW));
 }
 
@@ -2851,20 +2851,20 @@ void PaintHome(HDC dc, int width, int height) {
     // Song home: the video's music panel, full width.
     bool shown = g_notch.music.hasSession && !g_notch.music.title.empty();
     COLORREF tintMid = g_notch.music.hasTint && !g_notch.settings.light ? g_notch.music.tintMid : theme::kAccent;
-    RECT art{pad, S(52), pad + S(56), S(52) + S(56)};
+    RECT art{pad, S(46), pad + S(48), S(46) + S(48)};
     DrawArt(dc, art);
     int textX = art.right + S(14);
     int titleRight = width - pad;
     if (shown && g_notch.music.playing && g_notch.settings.perf < 3) {
         titleRight = width - pad - EqWidth() - S(12);
-        DrawEqBars(dc, width - pad - EqWidth(), S(72), true);
+        DrawEqBars(dc, width - pad - EqWidth(), S(62), true);
     }
     DrawNotchLabel(dc, shown ? g_notch.music.title : L"No music playing",
-                   RECT{textX, S(54), titleRight, S(82)}, SerifFont(),
+                   RECT{textX, S(48), titleRight, S(72)}, SerifFont(),
                    shown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = shown ? g_notch.music.artist : L"Play a song in Spotify or your browser";
     if (shown && !g_notch.music.app.empty() && !artist.empty()) artist += L" · " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(82), width - pad, S(102)}, g_notch.calmMeta,
+    DrawNotchLabel(dc, artist, RECT{textX, S(74), width - pad, S(94)}, g_notch.calmMeta,
                    g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
@@ -2876,7 +2876,7 @@ void PaintHome(HDC dc, int width, int height) {
     std::int64_t drawPos = g_notch.scrubbing
                                ? static_cast<std::int64_t>(g_notch.scrubFrac * static_cast<double>(dur))
                                : pos;
-    int progY = S(128);
+    int progY = S(112);
     RECT elapsedR{pad, progY - S(3), pad + S(64), progY + S(13)};
     RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
     RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
@@ -2894,11 +2894,11 @@ void PaintHome(HDC dc, int width, int height) {
     DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMeta, tintMid, 2);
 
     // Grouped transport cluster: list · prev · play · next · headphones.
-    int playSize = S(42), sideSize = S(34), iconSize = S(30);
-    int gapA = S(16), gapB = S(24);
+    int playSize = S(38), sideSize = S(30), iconSize = S(26);
+    int gapA = S(12), gapB = S(20);
     int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize + gapA + iconSize;
     int gx = (width - totalW) / 2;
-    int cyBase = S(150);
+    int cyBase = S(132);
     RECT listR{gx, cyBase + S(6), gx + iconSize, cyBase + S(6) + iconSize};
     RECT prevR{listR.right + gapA, cyBase + S(4), listR.right + gapA + sideSize, cyBase + S(4) + sideSize};
     RECT playR{prevR.right + gapB, cyBase, prevR.right + gapB + playSize, cyBase + playSize};
@@ -2930,20 +2930,20 @@ void PaintMusic(HDC dc, int width, int height) {
     COLORREF tintBright = g_notch.music.hasTint && !g_notch.settings.light ? g_notch.music.tintBright : theme::kAccentHover;
     bool musicShown = g_notch.music.hasSession && !g_notch.music.title.empty();
 
-    RECT art{pad, S(52), pad + S(56), S(52) + S(56)};
+    RECT art{pad, S(46), pad + S(48), S(46) + S(48)};
     DrawArt(dc, art);
     int textX = art.right + S(14);
     int titleRight = width - pad;
     if (musicShown && g_notch.music.playing && g_notch.settings.perf < 3) {
         titleRight = width - pad - EqWidth() - S(12);
-        DrawEqBars(dc, width - pad - EqWidth(), S(74), true);
+        DrawEqBars(dc, width - pad - EqWidth(), S(62), true);
     }
     DrawNotchLabel(dc, musicShown ? g_notch.music.title : L"No music playing",
-                   RECT{textX, S(54), titleRight, S(82)}, SerifFont(),
+                   RECT{textX, S(48), titleRight, S(72)}, SerifFont(),
                    musicShown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = musicShown ? g_notch.music.artist : L"Nothing is playing right now";
     if (musicShown && !g_notch.music.app.empty() && !artist.empty()) artist += L" · " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(82), width - pad, S(102)}, g_notch.calmMeta,
+    DrawNotchLabel(dc, artist, RECT{textX, S(74), width - pad, S(94)}, g_notch.calmMeta,
                    g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
@@ -2955,7 +2955,7 @@ void PaintMusic(HDC dc, int width, int height) {
     std::int64_t drawPos = g_notch.scrubbing
                                ? static_cast<std::int64_t>(g_notch.scrubFrac * static_cast<double>(dur))
                                : pos;
-    int progY = S(128);
+    int progY = S(112);
     RECT elapsedR{pad, progY - S(3), pad + S(64), progY + S(13)};
     RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
     RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
@@ -2981,11 +2981,11 @@ void PaintMusic(HDC dc, int width, int height) {
     DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMetaBold, tintBright, 2);
 
     // Grouped transport cluster: list · prev · play · next · headphones.
-    int playSize = S(42), sideSize = S(34), iconSize = S(30);
-    int gapA = S(16), gapB = S(24);
+    int playSize = S(38), sideSize = S(30), iconSize = S(26);
+    int gapA = S(12), gapB = S(20);
     int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize + gapA + iconSize;
     int gx = (width - totalW) / 2;
-    int cyBase = S(150);
+    int cyBase = S(132);
     RECT listR{gx, cyBase + S(6), gx + iconSize, cyBase + S(6) + iconSize};
     RECT prevR{listR.right + gapA, cyBase + S(4), listR.right + gapA + sideSize, cyBase + S(4) + sideSize};
     RECT playR{prevR.right + gapB, cyBase, prevR.right + gapB + playSize, cyBase + playSize};
