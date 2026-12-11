@@ -1925,7 +1925,7 @@ int ScreenHeightLogical(int scr) {
     case SCR_HOME: return 196;
     case SCR_MUSIC: return 196;
     case SCR_TIMER: return 336;
-    case SCR_CLIP: return 356;
+    case SCR_CLIP: return 392;
     case SCR_FILES: return 336;
     case SCR_PLAN: return 356;
     case SCR_WEATHER: return 262;
@@ -3167,8 +3167,14 @@ void PaintTimer(HDC dc, int width, int height) {
 void PaintClipboard(HDC dc, int width, int height) {
     int pad = S(18);
     int bottom = height - S(14);
-    // Header: title left, search pill + quiet ghost icon buttons right.
+    // Header: title (with a quiet item count) left, search pill and
+    // ghost icon buttons right.
     DrawNotchLabel(dc, L"Clipboard", RECT{pad, S(46), pad + S(150), S(78)}, SerifFont(), g_notch.cText, 0);
+    if (!g_notch.clips.empty()) {
+        DrawNotchLabel(dc, std::to_wstring(g_notch.clips.size()) + L" items",
+                       RECT{pad + S(104), S(54), pad + S(158), S(74)},
+                       g_notch.calmMeta, g_notch.cMuted, 0);
+    }
     int iconBtn = S(28);
     RECT clearBtn{width - pad - iconBtn, S(48), width - pad, S(48) + iconBtn};
     RECT addBtn{clearBtn.left - S(4) - iconBtn, S(48), clearBtn.left - S(4), S(48) + iconBtn};
@@ -3194,8 +3200,8 @@ void PaintClipboard(HDC dc, int width, int height) {
         RegAction(gh.rc, gh.kind, gh.param);
     }
 
-    // Filter tabs: quiet text with a small count and an underline marker
-    // on the active tab (no filled chips).
+    // Filter segmented control: one raised track, the active segment is a
+    // white pill with dark text (name + small count).
     struct FT { const wchar_t* name; int f; };
     static const FT kFilters[5] = {{L"All", 0}, {L"Pinned", 1}, {L"Text", 2}, {L"Images", 3}, {L"Files", 4}};
     int counts[5] = {0, 0, 0, 0, 0};
@@ -3206,33 +3212,44 @@ void PaintClipboard(HDC dc, int width, int height) {
         else if (c.kind == 1) counts[3]++;
         else counts[4]++;
     }
-    int filterY = S(88), filterH = S(26), fx = pad;
+    int segY = S(88), segH = S(28), segPad = S(13);
+    int nameWs[5], countWs[5], segWs[5], segTotal = 0;
+    for (int i = 0; i < 5; ++i) {
+        // Measure every name bold so segment widths never shift on switch.
+        // MeasureText reports at logical scale; S() + slack converts to the
+        // physical size GDI+ draws at, so labels never ellipsis-truncate.
+        SIZE nameSz = theme::MeasureText(dc, kFilters[i].name, g_notch.calmBodyBold);
+        SIZE countSz = theme::MeasureText(dc, std::to_wstring(counts[i]), g_notch.calmMeta);
+        nameWs[i] = S(nameSz.cx) + S(6);
+        countWs[i] = S(countSz.cx) + S(5);
+        segWs[i] = segPad * 2 + nameWs[i] + S(4) + countWs[i];
+        segTotal += segWs[i];
+    }
+    theme::FillRound(dc, RECT{pad, segY, pad + segTotal, segY + segH}, segH / 2, g_notch.cRaised);
+    int fx = pad;
     for (int i = 0; i < 5; ++i) {
         bool on = g_notch.clipFilter == kFilters[i].f;
-        SIZE nameSz = theme::MeasureText(dc, kFilters[i].name, on ? g_notch.calmBodyBold : g_notch.calmBody);
-        std::wstring countText = std::to_wstring(counts[i]);
-        SIZE countSz = theme::MeasureText(dc, countText, g_notch.calmMeta);
-        // MeasureText reports at logical scale; pad generously so the
-        // GDI+ label (drawn at physical size) never ellipsis-truncates.
-        int nameW = S(nameSz.cx) + S(10);
-        int countW = S(countSz.cx) + S(8);
-        int tabW = nameW + S(5) + countW;
-        RECT tabName{fx, filterY, fx + nameW, filterY + filterH};
-        RECT tabCount{fx + nameW + S(5), filterY, fx + tabW, filterY + filterH};
-        DrawNotchLabel(dc, kFilters[i].name, tabName, on ? g_notch.calmBodyBold : g_notch.calmBody,
-                       on ? g_notch.cText : g_notch.cSecondary, 0);
-        DrawNotchLabel(dc, countText, tabCount, g_notch.calmMeta,
-                       on ? g_notch.cSecondary : g_notch.cMuted, 0);
+        RECT seg{fx, segY, fx + segWs[i], segY + segH};
+        RECT pill{seg.left + S(2), seg.top + S(2), seg.right - S(2), seg.bottom - S(2)};
         if (on) {
-            RECT under{fx, filterY + filterH + S(1), fx + tabW - S(6), filterY + filterH + S(3)};
-            theme::FillRound(dc, under, S(1), kBlue);
+            theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, RGB(0xF5, 0xF5, 0xF7));
+        } else if (ActionHot(A_ClipFilter, kFilters[i].f)) {
+            theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, g_notch.cRaisedHover);
         }
-        RegAction(RECT{fx - S(2), filterY, fx + tabW + S(2), filterY + filterH}, A_ClipFilter, kFilters[i].f);
-        fx += tabW + S(22);
+        DrawNotchLabel(dc, kFilters[i].name,
+                       RECT{fx + segPad, segY, fx + segPad + nameWs[i], segY + segH},
+                       on ? g_notch.calmBodyBold : g_notch.calmBody,
+                       on ? RGB(0x14, 0x14, 0x16) : g_notch.cSecondary, 0);
+        DrawNotchLabel(dc, std::to_wstring(counts[i]),
+                       RECT{fx + segPad + nameWs[i] + S(4), segY,
+                            fx + segPad + nameWs[i] + S(4) + countWs[i], segY + segH},
+                       g_notch.calmMeta, on ? RGB(0x6A, 0x6A, 0x70) : g_notch.cMuted, 0);
+        RegAction(seg, A_ClipFilter, kFilters[i].f);
+        fx += segWs[i];
     }
-    int hairY = filterY + filterH + S(8);
+    int hairY = segY + segH + S(10);
     theme::FillSolid(dc, RECT{pad, hairY, width - pad, hairY + 1}, g_notch.cHairline);
-    int contentY = hairY + S(8);
+    int contentY = hairY + S(10);
 
     // Filtered indices.
     std::vector<int> idxs;
@@ -3269,9 +3286,9 @@ void PaintClipboard(HDC dc, int width, int height) {
         return;
     }
 
-    // Flat minimal list: small thumb tile, one title line, one quiet meta
-    // line, kind tag at right; pin/delete appear on hover.
-    int rowH = S(48), rowGap = S(2), rowStep = rowH + rowGap;
+    // Flat minimal list: thumb tile, one title line, one quiet meta line;
+    // pin/delete appear on hover. The kind is told by the tile alone.
+    int rowH = S(56), rowGap = S(4), rowStep = rowH + rowGap;
     int visible = std::max(1, (bottom - contentY + rowGap) / rowStep);
     int maxScroll = std::max(0, static_cast<int>(idxs.size()) - visible);
     g_notch.clipMaxScroll = maxScroll;
@@ -3287,19 +3304,18 @@ void PaintClipboard(HDC dc, int width, int height) {
         int ry = contentY + vi * rowStep;
         RECT row{pad, ry, rowRight, ry + rowH};
         bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) || ActionHot(A_ClipDel, i);
-        if (hot) theme::FillRound(dc, row, S(10), g_notch.cRaisedHover);
+        if (hot) theme::FillRound(dc, row, S(12), g_notch.cRaisedHover);
         RegAction(row, A_ClipCopy, i);
 
-        int tile = S(34);
-        RECT tileRc{row.left + S(7), row.top + (rowH - tile) / 2,
-                    row.left + S(7) + tile, row.top + (rowH - tile) / 2 + tile};
-        theme::FillRound(dc, tileRc, S(8), g_notch.cRaised);
+        int tile = S(44);
+        RECT tileRc{row.left + S(6), row.top + (rowH - tile) / 2,
+                    row.left + S(6) + tile, row.top + (rowH - tile) / 2 + tile};
+        theme::FillRound(dc, tileRc, S(10), g_notch.cRaised);
         std::wstring title, meta;
-        const wchar_t* tag = L"TEXT";
         if (c.kind == 1) {
-            tag = L"IMAGE";
             title = FileNameOf(c.text);
             meta = c.extra.empty() ? L"Image" : c.extra;
+            for (auto& ch : meta) if (ch == L'x') ch = L'\xD7';
             Gdiplus::Bitmap* bmp = nullptr;
             auto it = thumbCache.find(c.text);
             if (it != thumbCache.end()) bmp = it->second;
@@ -3315,7 +3331,7 @@ void PaintClipboard(HDC dc, int width, int height) {
             if (bmp) {
                 int saved = SaveDC(dc);
                 HRGN clip2 = CreateRoundRectRgn(tileRc.left, tileRc.top, tileRc.right + 1,
-                                                 tileRc.bottom + 1, S(16), S(16));
+                                                 tileRc.bottom + 1, S(20), S(20));
                 SelectClipRgn(dc, clip2);
                 Gdiplus::Graphics g(dc);
                 g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
@@ -3332,11 +3348,12 @@ void PaintClipboard(HDC dc, int width, int height) {
                 DrawNotchLabel(dc, L"\x25A6", tileRc, theme::Font().icon, g_notch.cSecondary, 1);
             }
         } else if (c.kind == 2) {
-            tag = L"FILE";
             title = FileNameOf(c.text);
             size_t slash = c.text.find_last_of(L"\\/");
-            meta = slash == std::wstring::npos ? c.extra
-                                              : c.text.substr(0, slash);
+            std::wstring folder = slash == std::wstring::npos ? c.extra
+                                                               : c.text.substr(0, slash);
+            size_t prev = folder.find_last_of(L"\\/");
+            meta = prev == std::wstring::npos ? folder : folder.substr(prev + 1);
             if (meta.empty()) meta = c.extra;
             DrawNotchLabel(dc, L"\x25A6", tileRc, theme::Font().icon, g_notch.cSecondary, 1);
         } else {
@@ -3344,24 +3361,25 @@ void PaintClipboard(HDC dc, int width, int height) {
             for (auto& ch : first) if (ch == L'\t') ch = L' ';
             title = Trim(first);
             if (title.empty()) title = c.text;
-            meta = L"Text";
+            meta = L"Text \xB7 " + std::to_wstring(c.text.size()) +
+                   (c.text.size() == 1 ? L" character" : L" characters");
             DrawNotchLabel(dc, L"T", tileRc, g_notch.calmBodyBold, g_notch.cSecondary, 1);
         }
-        int textX = tileRc.right + S(12);
-        int titleY0 = row.top + S(5), titleY1 = row.top + S(25);
-        int metaY0 = row.top + S(25), metaY1 = row.bottom - S(3);
+        int textX = tileRc.right + S(14);
+        int titleY0 = row.top + S(8), titleY1 = row.top + S(32);
+        int metaY0 = row.top + S(32), metaY1 = row.bottom - S(4);
         if (hot) {
-            int btn = S(26);
+            int btn = S(28);
             RECT pinB{row.right - S(8) - btn, row.top + (rowH - btn) / 2,
                       row.right - S(8), row.top + (rowH - btn) / 2 + btn};
             RECT delB{pinB.left - S(4) - btn, pinB.top, pinB.left - S(4), pinB.bottom};
             bool pinHot = ActionHot(A_ClipPin, i);
-            if (pinHot) theme::FillRound(dc, pinB, S(8), g_notch.cRaised);
+            if (pinHot) theme::FillRound(dc, pinB, S(9), g_notch.cRaised);
             DrawNotchLabel(dc, c.pinned ? L"\x2605" : L"\x2606", pinB, g_notch.calmBody,
                            c.pinned ? kBlue : g_notch.cSecondary, 1);
             RegAction(pinB, A_ClipPin, i);
             bool delHot = ActionHot(A_ClipDel, i);
-            if (delHot) theme::FillRound(dc, delB, S(8), g_notch.cRaised);
+            if (delHot) theme::FillRound(dc, delB, S(9), g_notch.cRaised);
             DrawNotchLabel(dc, L"\xD7", delB, g_notch.calmBody,
                            delHot ? RGB(0xF0, 0x6A, 0x6A) : g_notch.cSecondary, 1);
             RegAction(delB, A_ClipDel, i);
@@ -3372,15 +3390,13 @@ void PaintClipboard(HDC dc, int width, int height) {
         } else {
             int rightEdge = row.right - S(10);
             if (c.pinned) {
-                RECT star{rightEdge - S(22), row.top, rightEdge, row.bottom};
+                RECT star{rightEdge - S(24), row.top, rightEdge, row.bottom};
                 DrawNotchLabel(dc, L"\x2605", star, g_notch.calmBody, kBlue, 1);
-                rightEdge -= S(22);
+                rightEdge -= S(24);
             }
-            RECT tagRc{rightEdge - S(52), row.top, rightEdge, row.bottom};
-            DrawNotchLabel(dc, tag, tagRc, g_notch.calmMeta, g_notch.cMuted, 2);
-            DrawNotchLabel(dc, title, RECT{textX, titleY0, tagRc.left - S(10), titleY1},
+            DrawNotchLabel(dc, title, RECT{textX, titleY0, rightEdge, titleY1},
                            g_notch.calmBodyBold, g_notch.cText, 0);
-            DrawNotchLabel(dc, meta, RECT{textX, metaY0, tagRc.left - S(10), metaY1},
+            DrawNotchLabel(dc, meta, RECT{textX, metaY0, rightEdge, metaY1},
                            g_notch.calmMeta, g_notch.cMuted, 0);
         }
     }
