@@ -2673,13 +2673,16 @@ void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active) {
         theme::FillEllipse(dc, RECT{cx - dr, cy - dr, cx + dr, cy + dr}, knock);
         return;
     }
-    if (screen == 99) { // menu: bold 2x2 grid, bottom-right square accented
-        int sq = S(6), off2 = S(3);
-        COLORREF accentSq = active ? ink : RGB(0x3E, 0x63, 0x96);
-        theme::FillRound(dc, RECT{cx - off2 - sq, cy - off2 - sq, cx - off2, cy - off2}, S(2), ink);
-        theme::FillRound(dc, RECT{cx + off2, cy - off2 - sq, cx + off2 + sq, cy - off2}, S(2), ink);
-        theme::FillRound(dc, RECT{cx - off2 - sq, cy + off2, cx - off2, cy + off2 + sq}, S(2), ink);
-        theme::FillRound(dc, RECT{cx + off2, cy + off2, cx + off2 + sq, cy + off2 + sq}, S(2), accentSq);
+    if (screen == 99) { // menu: three rounded bars, shorter middle bar
+        int bw = S(16), bh = S(2), gapY = S(3);
+        int totalH = bh * 3 + gapY * 2;
+        int y0 = cy - totalH / 2;
+        for (int i = 0; i < 3; ++i) {
+            int w = (i == 1) ? S(11) : bw;
+            int x = cx - w / 2;
+            int yy = y0 + i * (bh + gapY);
+            theme::FillRound(dc, RECT{x, yy, x + w, yy + bh}, S(1), ink);
+        }
         return;
     }
     if (screen == SCR_PLAN) {
