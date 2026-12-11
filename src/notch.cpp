@@ -2442,6 +2442,16 @@ void DrawTextLines(HDC dc, const std::wstring& text, const RECT& rect, HFONT fon
         start = nl + 1;
     }
     if (!cur.empty()) lines.push_back(cur);
+    // Manual centering: measure each line and offset its draw rect so the
+    // glyphs land on the exact center (GDI+ center alignment drifts).
+    std::vector<int> lineWidths;
+    if (centered) {
+        for (auto& line : lines) {
+            SIZE sz{};
+            GetTextExtentPoint32W(measureDC, line.c_str(), static_cast<int>(line.size()), &sz);
+            lineWidths.push_back(static_cast<int>(sz.cx));
+        }
+    }
     SelectObject(measureDC, old);
     ReleaseDC(g_notch.hwnd, measureDC);
     int y = rect.top;
@@ -2450,10 +2460,20 @@ void DrawTextLines(HDC dc, const std::wstring& text, const RECT& rect, HFONT fon
         int availH = rect.bottom - rect.top;
         if (totalH < availH) y = rect.top + (availH - totalH) / 2;
     }
+    int li = 0;
     for (auto& line : lines) {
         if (y + lineHeight > rect.bottom) break;
-        DrawNotchLabel(dc, line, RECT{rect.left, y, rect.right, y + lineHeight}, font, color,
-                       centered ? 1 : 0);
+        bool manual = centered && li < static_cast<int>(lineWidths.size()) &&
+                      lineWidths[static_cast<size_t>(li)] <= rect.right - rect.left;
+        if (manual) {
+            int lw = lineWidths[static_cast<size_t>(li)];
+            int lx = rect.left + ((rect.right - rect.left) - lw) / 2;
+            DrawNotchLabel(dc, line, RECT{lx, y, lx + lw + S(16), y + lineHeight}, font, color, 0);
+        } else {
+            DrawNotchLabel(dc, line, RECT{rect.left, y, rect.right, y + lineHeight}, font, color,
+                           centered ? 1 : 0);
+        }
+        ++li;
         y += lineHeight;
     }
 }
@@ -3545,6 +3565,22 @@ void PaintClipboard(HDC dc, int width, int height) {
         for (auto& ch : f) if (ch == L'\t') ch = L' ';
         return Trim(f);
     };
+    auto drawCenteredFit = [&](const std::wstring& s, const RECT& rc, HFONT f, COLORREF col) {
+        HDC mdc = GetDC(g_notch.hwnd);
+        HGDIOBJ o = SelectObject(mdc, f);
+        SIZE sz{};
+        GetTextExtentPoint32W(mdc, s.c_str(), static_cast<int>(s.size()), &sz);
+        SelectObject(mdc, o);
+        ReleaseDC(g_notch.hwnd, mdc);
+        int tw = static_cast<int>(sz.cx);
+        int aw = rc.right - rc.left;
+        if (tw <= aw) {
+            int lx = rc.left + (aw - tw) / 2;
+            DrawNotchLabel(dc, s, RECT{lx, rc.top, lx + tw + S(16), rc.bottom}, f, col, 0);
+        } else {
+            DrawNotchLabel(dc, s, rc, f, col, 1);
+        }
+    };
     static std::map<std::wstring, Gdiplus::Bitmap*> thumbCache;
     auto loadThumb = [&](const std::wstring& path) -> Gdiplus::Bitmap* {
         auto it = thumbCache.find(path);
@@ -3731,9 +3767,9 @@ void PaintClipboard(HDC dc, int width, int height) {
             drawDocIcon(thumb);
         } else {
             theme::FillRound(dc, thumb, S(10), hot ? g_notch.cRaisedHover : g_notch.cRaised);
-            DrawNotchLabel(dc, firstLine(c.text),
-                           RECT{thumb.left + S(6), thumb.top + S(4), thumb.right - S(6), thumb.bottom - S(4)},
-                           g_notch.calmMeta, g_notch.cSecondary, 1);
+            drawCenteredFit(firstLine(c.text),
+                            RECT{thumb.left + S(6), thumb.top + S(4), thumb.right - S(6), thumb.bottom - S(4)},
+                            g_notch.calmMeta, g_notch.cSecondary);
         }
         if (selected) {
             theme::StrokeRound(dc, thumb, S(10), kBlue, 1.5f);
