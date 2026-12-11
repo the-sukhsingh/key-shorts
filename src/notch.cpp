@@ -383,6 +383,11 @@ struct Notch {
 
     int clipScroll = 0;
     int clipPreview = -1; // clips index shown in the clipboard viewer
+    bool clipEditSearch = false; // inline editing in the search pill
+    bool clipEditAdd = false;    // inline editing in the preview tile
+    std::wstring clipEditText;
+    std::wstring clipEditSaved;
+    int clipEditCaret = 0;
     int fileScroll = 0;
     int planScroll = 0;
     int agentScroll = 0;
@@ -1345,6 +1350,140 @@ void ShowNotchInput(int kind, const wchar_t* hint, const wchar_t* initial) {
     if (initial && *initial) SendMessageW(g_inputEdit, EM_SETSEL, 0, -1);
 }
 
+
+// --- Inline clipboard editing: search pill / add field edited in place
+// (no separate popup window). A scoped low-level keyboard hook captures
+// keys while editing; the island is NOACTIVATE so it never takes focus.
+HHOOK g_clipKeyHook = nullptr;
+
+void EndClipEdit(bool commit) {
+    if (!g_notch.clipEditSearch && !g_notch.clipEditAdd) return;
+    if (commit) {
+        if (g_notch.clipEditSearch) {
+            g_notch.clipSearch = g_notch.clipEditText;
+        } else if (g_notch.clipEditAdd) {
+            std::wstring text = Trim(g_notch.clipEditText);
+            if (!text.empty()) {
+                ClipItem c;
+                c.kind = 0;
+                c.text = text;
+                c.extra = L"Text";
+                c.tick = GetTickCount64();
+                g_notch.clips.insert(g_notch.clips.begin(), std::move(c));
+                while (g_notch.clips.size() > 50) {
+                    int rm = -1;
+                    for (int i = static_cast<int>(g_notch.clips.size()) - 1; i >= 0; --i) {
+                        if (!g_notch.clips[static_cast<size_t>(i)].pinned) { rm = i; break; }
+                    }
+                    if (rm < 0) break;
+                    g_notch.clips.erase(g_notch.clips.begin() + rm);
+                }
+                SaveNotchData();
+                g_notch.clipToastUntil = GetTickCount64() + 1800;
+            }
+        }
+    } else if (g_notch.clipEditSearch) {
+        g_notch.clipSearch = g_notch.clipEditSaved;
+    }
+    g_notch.clipEditSearch = false;
+    g_notch.clipEditAdd = false;
+    g_notch.clipEditText.clear();
+    g_notch.clipEditSaved.clear();
+    g_notch.clipEditCaret = 0;
+    if (g_clipKeyHook) {
+        UnhookWindowsHookEx(g_clipKeyHook);
+        g_clipKeyHook = nullptr;
+    }
+    g_notch.clipScroll = 0;
+    g_notch.clipPreview = -1;
+    if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
+}
+
+LRESULT CALLBACK ClipKeyHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+        auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
+        DWORD vk = k->vkCode;
+        if (vk == VK_RETURN) {
+            EndClipEdit(true);
+            return 1;
+        }
+        if (vk == VK_ESCAPE) {
+            EndClipEdit(false);
+            return 1;
+        }
+        if (vk == VK_TAB) return 1;
+        auto& ed = g_notch;
+        if (vk == VK_BACK) {
+            if (ed.clipEditCaret > 0) {
+                ed.clipEditText.erase(static_cast<size_t>(ed.clipEditCaret) - 1, 1);
+                --ed.clipEditCaret;
+            }
+        } else if (vk == VK_DELETE) {
+            if (ed.clipEditCaret < static_cast<int>(ed.clipEditText.size())) {
+                ed.clipEditText.erase(static_cast<size_t>(ed.clipEditCaret), 1);
+            }
+        } else if (vk == VK_LEFT) {
+            if (ed.clipEditCaret > 0) --ed.clipEditCaret;
+        } else if (vk == VK_RIGHT) {
+            if (ed.clipEditCaret < static_cast<int>(ed.clipEditText.size())) ++ed.clipEditCaret;
+        } else if (vk == VK_HOME) {
+            ed.clipEditCaret = 0;
+        } else if (vk == VK_END) {
+            ed.clipEditCaret = static_cast<int>(ed.clipEditText.size());
+        } else {
+            BYTE kb[256]{};
+            if (!GetKeyboardState(kb)) return CallNextHookEx(g_clipKeyHook, nCode, wParam, lParam);
+            wchar_t buf[4]{};
+            int n = ToUnicodeEx(static_cast<UINT>(vk), k->scanCode, kb, buf, 4, 0, GetKeyboardLayout(0));
+            if (n <= 0) return CallNextHookEx(g_clipKeyHook, nCode, wParam, lParam);
+            for (int i = 0; i < n; ++i) {
+                if (buf[i] < L' ') continue;
+                ed.clipEditText.insert(ed.clipEditText.begin() + ed.clipEditCaret, buf[i]);
+                ++ed.clipEditCaret;
+            }
+        }
+        if (ed.clipEditSearch) {
+            ed.clipSearch = ed.clipEditText;
+            ed.clipScroll = 0;
+            ed.clipPreview = -1;
+        }
+        if (ed.hwnd) InvalidateRect(ed.hwnd, nullptr, FALSE);
+        return 1;
+    }
+    return CallNextHookEx(g_clipKeyHook, nCode, wParam, lParam);
+}
+
+void BeginClipEditCommon() {
+    if (g_clipKeyHook) {
+        UnhookWindowsHookEx(g_clipKeyHook);
+        g_clipKeyHook = nullptr;
+    }
+    g_clipKeyHook = SetWindowsHookExW(WH_KEYBOARD_LL, ClipKeyHookProc, GetModuleHandleW(nullptr), 0);
+}
+
+void StartClipSearchEdit() {
+    EndClipEdit(true);
+    g_notch.clipEditSearch = true;
+    g_notch.clipEditAdd = false;
+    g_notch.clipEditText = g_notch.clipSearch;
+    g_notch.clipEditSaved = g_notch.clipSearch;
+    g_notch.clipEditCaret = static_cast<int>(g_notch.clipEditText.size());
+    BeginClipEditCommon();
+    if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
+}
+
+void StartClipAddEdit() {
+    EndClipEdit(true);
+    g_notch.clipEditAdd = true;
+    g_notch.clipEditSearch = false;
+    g_notch.clipEditText.clear();
+    g_notch.clipEditSaved.clear();
+    g_notch.clipEditCaret = 0;
+    BeginClipEditCommon();
+    if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
+}
+
+
 // --- Camera (Media Foundation source reader on a worker thread) ------------
 #include <mfapi.h>
 #include <mfidl.h>
@@ -1930,7 +2069,7 @@ int ScreenHeightLogical(int scr) {
     case SCR_HOME: return 196;
     case SCR_MUSIC: return 196;
     case SCR_TIMER: return 336;
-    case SCR_CLIP: return 374;
+    case SCR_CLIP: return 384;
     case SCR_FILES: return 336;
     case SCR_PLAN: return 356;
     case SCR_WEATHER: return 262;
@@ -3223,19 +3362,54 @@ void PaintClipboard(HDC dc, int width, int height) {
         theme::FillRound(dc, chip, S(9), g_notch.cRaised);
         DrawNotchLabel(dc, cnt, chip, g_notch.calmMeta, g_notch.cSecondary, 1);
     }
-    RECT search{pad + S(206), S(48), width - pad, S(48) + S(30)};
-    if (search.right < search.left + S(90)) search.left = pad + S(150);
-    theme::FillRound(dc, search, S(15),
-                       ActionHot(A_ClipSearch, 0) ? g_notch.cRaisedHover : g_notch.cRaised);
-    DrawNotchLabel(dc, L"\x2315", RECT{search.left + S(7), search.top, search.left + S(27), search.bottom},
+    RECT search{width - pad - S(240), S(48), width - pad, S(48) + S(26)};
+    bool editingSearch = g_notch.clipEditSearch;
+    theme::FillRound(dc, search, S(13),
+                       (editingSearch || ActionHot(A_ClipSearch, 0)) ? g_notch.cRaisedHover
+                                                                     : g_notch.cRaised);
+    if (editingSearch) theme::StrokeRound(dc, search, S(13), kBlue, 1.2f);
+    DrawNotchLabel(dc, L"\x2315", RECT{search.left + S(6), search.top, search.left + S(24), search.bottom},
                    g_notch.calmBody, g_notch.cMuted, 1);
     bool hasQuery = !g_notch.clipSearch.empty();
-    int textRight = hasQuery ? search.right - S(28) : search.right - S(10);
-    DrawNotchLabel(dc, hasQuery ? g_notch.clipSearch : L"Search",
-                   RECT{search.left + S(28), search.top, textRight, search.bottom},
-                   g_notch.calmBody, hasQuery ? g_notch.cText : g_notch.cMuted, 0);
+    if (editingSearch) {
+        // Inline editing: draft text + blinking caret, clipped to the pill.
+        int savedDC2 = SaveDC(dc);
+        HRGN pillClip = CreateRoundRectRgn(search.left, search.top, search.right + 1,
+                                           search.bottom + 1, S(26), S(26));
+        SelectClipRgn(dc, pillClip);
+        RECT textRect{search.left + S(26), search.top, search.right - S(8), search.bottom};
+        HDC mdc = GetDC(g_notch.hwnd);
+        HGDIOBJ mold = SelectObject(mdc, g_notch.calmBody);
+        auto textW = [&](const std::wstring& s) {
+            SIZE sz{};
+            GetTextExtentPoint32W(mdc, s.c_str(), static_cast<int>(s.size()), &sz);
+            return static_cast<int>(sz.cx);
+        };
+        int caretW = textW(g_notch.clipEditText.substr(0, static_cast<size_t>(g_notch.clipEditCaret)));
+        int availW = textRect.right - textRect.left;
+        int off = caretW > availW - S(4) ? caretW - (availW - S(4)) : 0;
+        std::wstring disp = g_notch.clipEditText.empty() ? L"Search" : g_notch.clipEditText;
+        DrawNotchLabel(dc, disp,
+                       RECT{textRect.left - off, textRect.top, textRect.right - off, textRect.bottom},
+                       g_notch.calmBody,
+                       g_notch.clipEditText.empty() ? g_notch.cMuted : g_notch.cText, 0);
+        SelectObject(mdc, mold);
+        ReleaseDC(g_notch.hwnd, mdc);
+        if ((GetTickCount64() / 530) % 2 == 0) {
+            int cxp = textRect.left - off + caretW;
+            theme::FillSolid(dc, RECT{cxp, search.top + S(5), cxp + 1, search.bottom - S(5)},
+                             g_notch.cText);
+        }
+        RestoreDC(dc, savedDC2);
+        DeleteObject(pillClip);
+    } else {
+        int textRight = hasQuery ? search.right - S(28) : search.right - S(10);
+        DrawNotchLabel(dc, hasQuery ? g_notch.clipSearch : L"Search",
+                       RECT{search.left + S(26), search.top, textRight, search.bottom},
+                       g_notch.calmBody, hasQuery ? g_notch.cText : g_notch.cMuted, 0);
+    }
     RegAction(search, A_ClipSearch, 0);
-    if (hasQuery) {
+    if (hasQuery && !editingSearch) {
         RECT clearSearch{search.right - S(26), search.top + S(4), search.right - S(4), search.bottom - S(4)};
         bool ch = ActionHot(A_ClipSearchClear, 0);
         DrawNotchLabel(dc, L"\xD7", clearSearch, g_notch.calmBodyBold,
@@ -3249,13 +3423,13 @@ void PaintClipboard(HDC dc, int width, int height) {
     static const FT kFilters[5] = {{L"All", 0}, {L"Pinned", 1}, {L"Text", 2}, {L"Images", 3}, {L"Files", 4}};
     // Equal-width segments with centered labels and no counts (the total
     // already sits in the title chip) for a clean segmented-control look.
-    int segY = S(88), segH = S(28), segPad = S(12);
+    int segY = S(88), segH = S(28), segPad = S(9);
     int nameW = 0;
     for (int i = 0; i < 5; ++i) {
         // Measure every name bold; MeasureText reports at logical scale,
         // S() + slack converts to the physical size GDI+ draws at.
         SIZE nameSz = theme::MeasureText(dc, kFilters[i].name, g_notch.calmBodyBold);
-        nameW = std::max(nameW, S(nameSz.cx) + S(6));
+        nameW = std::max(nameW, S(nameSz.cx) + S(5));
     }
     int segW = nameW + segPad * 2;
     int segTotal = segW * 5;
@@ -3412,8 +3586,41 @@ void PaintClipboard(HDC dc, int width, int height) {
         g.DrawLine(&pen, Gdiplus::Point(x0 + S(5), y0 + S(15)), Gdiplus::Point(x0 + w - S(5), y0 + S(15)));
         g.DrawLine(&pen, Gdiplus::Point(x0 + S(5), y0 + S(21)), Gdiplus::Point(x0 + w - S(9), y0 + S(21)));
     };
-    // Large preview tile.
-    if (pc.kind == 1) {
+    // Large preview tile (becomes the inline add field while adding).
+    if (g_notch.clipEditAdd) {
+        theme::FillRound(dc, previewTile, S(12), g_notch.cRaisedHover);
+        theme::StrokeRound(dc, previewTile, S(12), kBlue, 1.2f);
+        int savedDC3 = SaveDC(dc);
+        HRGN tileClip = CreateRoundRectRgn(previewTile.left, previewTile.top, previewTile.right + 1,
+                                           previewTile.bottom + 1, S(24), S(24));
+        SelectClipRgn(dc, tileClip);
+        HDC mdc2 = GetDC(g_notch.hwnd);
+        HGDIOBJ mold2 = SelectObject(mdc2, g_notch.calmBody);
+        auto textW2 = [&](const std::wstring& s) {
+            SIZE sz{};
+            GetTextExtentPoint32W(mdc2, s.c_str(), static_cast<int>(s.size()), &sz);
+            return static_cast<int>(sz.cx);
+        };
+        bool emptyDraft = g_notch.clipEditText.empty();
+        std::wstring disp = emptyDraft ? L"Type text, then press Enter" : g_notch.clipEditText;
+        int totalW = textW2(disp);
+        int caretW2 = emptyDraft ? 0 : textW2(g_notch.clipEditText.substr(
+                                             0, static_cast<size_t>(g_notch.clipEditCaret)));
+        SelectObject(mdc2, mold2);
+        ReleaseDC(g_notch.hwnd, mdc2);
+        int centerX = (previewTile.left + previewTile.right) / 2;
+        int startX = centerX - totalW / 2;
+        DrawNotchLabel(dc, disp,
+                       RECT{startX, previewTile.top, startX + totalW + S(20), previewTile.bottom},
+                       g_notch.calmBody, emptyDraft ? g_notch.cMuted : g_notch.cText, 0);
+        if ((GetTickCount64() / 530) % 2 == 0) {
+            int ccx = emptyDraft ? startX : startX + caretW2;
+            int cyMid = (previewTile.top + previewTile.bottom) / 2;
+            theme::FillSolid(dc, RECT{ccx, cyMid - S(7), ccx + 1, cyMid + S(7)}, g_notch.cText);
+        }
+        RestoreDC(dc, savedDC3);
+        DeleteObject(tileClip);
+    } else if (pc.kind == 1) {
         Gdiplus::Bitmap* bmp = loadThumb(pc.text);
         if (bmp) {
             drawCover(bmp, previewTile, S(12));
@@ -3447,10 +3654,12 @@ void PaintClipboard(HDC dc, int width, int height) {
     const wchar_t* tag = pc.kind == 1 ? L"IMAGE" : (pc.kind == 2 ? L"FILE" : L"TEXT");
     std::wstring kindLine = tag;
     if (pc.pinned) kindLine += L" \xB7 Pinned";
+    if (g_notch.clipEditAdd) kindLine = L"NEW CLIP";
     DrawNotchLabel(dc, kindLine, RECT{infoX, contentY, infoR, contentY + S(20)},
                    g_notch.calmMeta, g_notch.cMuted, 0);
     std::wstring title = pc.kind == 0 ? firstLine(pc.text) : FileNameOf(pc.text);
     if (title.empty()) title = pc.text;
+    if (g_notch.clipEditAdd) title = L"Add text";
     DrawNotchLabel(dc, title, RECT{infoX, contentY + S(20), infoR, contentY + S(52)},
                    SerifFont(), g_notch.cText, 0);
     std::wstring meta;
@@ -3471,13 +3680,16 @@ void PaintClipboard(HDC dc, int width, int height) {
                (pc.text.size() == 1 ? L" character \xB7 " : L" characters \xB7 ") +
                std::to_wstring(lineCount) + (lineCount == 1 ? L" line" : L" lines");
     }
+    if (g_notch.clipEditAdd) meta = L"Press Enter to add \xB7 Esc to cancel";
     DrawNotchLabel(dc, meta, RECT{infoX, contentY + S(54), infoR, contentY + S(74)},
                    g_notch.calmMeta, g_notch.cMuted, 0);
-    int btnY = contentY + previewH - S(28);
-    Btn(dc, RECT{infoX, btnY, infoX + S(96), btnY + S(28)}, L"Copy", A_ClipCopy, previewIdx, 1);
-    Btn(dc, RECT{infoX + S(104), btnY, infoX + S(180), btnY + S(28)},
-        pc.pinned ? L"Pinned" : L"Pin", A_ClipPin, previewIdx, 0);
-    Btn(dc, RECT{infoX + S(188), btnY, infoX + S(272), btnY + S(28)}, L"Delete", A_ClipDel, previewIdx, 2);
+    if (!g_notch.clipEditAdd) {
+        int btnY = contentY + previewH - S(28);
+        Btn(dc, RECT{infoX, btnY, infoX + S(96), btnY + S(28)}, L"Copy", A_ClipCopy, previewIdx, 1);
+        Btn(dc, RECT{infoX + S(104), btnY, infoX + S(180), btnY + S(28)},
+            pc.pinned ? L"Pinned" : L"Pin", A_ClipPin, previewIdx, 0);
+        Btn(dc, RECT{infoX + S(188), btnY, infoX + S(272), btnY + S(28)}, L"Delete", A_ClipDel, previewIdx, 2);
+    }
 
     // Thumbnail strip.
     int stripY = contentY + previewH + S(14);
@@ -3526,6 +3738,18 @@ void PaintClipboard(HDC dc, int width, int height) {
                            g_notch.calmMeta, kBlue, 1);
         }
         RegAction(thumb, A_ClipCopy, i);
+    }
+    // Horizontal scrollbar under the strip (draggable; wheel also scrolls).
+    if (maxScroll > 0) {
+        int sbY = stripY + thumbH + S(6);
+        RECT track{pad, sbY, width - pad, sbY + S(4)};
+        theme::FillRound(dc, track, S(2), g_notch.cHairline);
+        int trackW = track.right - track.left;
+        int sbThumbW = std::max(S(28), trackW * visibleThumbs / std::max(1, static_cast<int>(idxs.size())));
+        int sbThumbX = track.left + (trackW - sbThumbW) * g_notch.clipScroll / maxScroll;
+        RECT sbThumb{sbThumbX, track.top, sbThumbX + sbThumbW, track.bottom};
+        theme::FillRound(dc, sbThumb, S(2), g_notch.cMuted);
+        RegAction(track, A_ClipScrollTrack, 0);
     }
 }
 
@@ -4934,6 +5158,16 @@ void OnAnimTick() {
         Collapse();
     }
 
+    // Inline clipboard editing: commit when leaving the screen, and keep
+    // repainting so the caret blinks.
+    if (g_notch.clipEditSearch || g_notch.clipEditAdd) {
+        if (g_notch.screen != SCR_CLIP) {
+            EndClipEdit(true);
+        } else if (g_notch.hwnd) {
+            InvalidateRect(g_notch.hwnd, nullptr, FALSE);
+        }
+    }
+
     // Safety: if a mouse-up was missed (alt-tab, capture loss), don't let
     // press/scrub state latch forever.
     if ((g_notch.pressActive || g_notch.scrubbing) &&
@@ -5459,7 +5693,7 @@ void HandleAction(int index) {
         g_notch.clipPreview = -1;
         break;
     case A_ClipSearch:
-        ShowNotchInput(IN_CLIP_SEARCH, L"Search clipboard", g_notch.clipSearch.c_str());
+        StartClipSearchEdit();
         return;
     case A_ClipSearchClear:
         g_notch.clipSearch.clear();
@@ -5467,7 +5701,7 @@ void HandleAction(int index) {
         g_notch.clipPreview = -1;
         break;
     case A_ClipAddText:
-        ShowNotchInput(IN_CLIP_TEXT, L"Add text to clipboard history", L"");
+        StartClipAddEdit();
         return;
     case A_CopyAgentPrompt:
         CopyTextToClipboard(L"curl -X POST http://127.0.0.1:47831/agent -H \"Content-Type: application/json\" -d \"{\\\"agent\\\":\\\"Claude Code\\\",\\\"status\\\":\\\"working\\\",\\\"title\\\":\\\"session\\\",\\\"message\\\":\\\"what you are doing\\\"}\"");
@@ -5850,12 +6084,20 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                     break;
                 }
             }
-            if (found && g_notch.volDragKind == 4 && tr.bottom > tr.top) {
-                double fracY = static_cast<double>(point.y - tr.top) /
-                               static_cast<double>(tr.bottom - tr.top);
-                if (fracY < 0.0) fracY = 0.0;
-                if (fracY > 1.0) fracY = 1.0;
-                g_notch.clipScroll = static_cast<int>(fracY * g_notch.clipMaxScroll + 0.5);
+            if (found && g_notch.volDragKind == 4) {
+                double frac = 0.0;
+                if (tr.right - tr.left > tr.bottom - tr.top) {
+                    frac = tr.right > tr.left
+                               ? static_cast<double>(point.x - tr.left) /
+                                     static_cast<double>(tr.right - tr.left)
+                               : 0.0;
+                } else if (tr.bottom > tr.top) {
+                    frac = static_cast<double>(point.y - tr.top) /
+                           static_cast<double>(tr.bottom - tr.top);
+                }
+                if (frac < 0.0) frac = 0.0;
+                if (frac > 1.0) frac = 1.0;
+                g_notch.clipScroll = static_cast<int>(frac * g_notch.clipMaxScroll + 0.5);
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
@@ -5917,6 +6159,15 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
         POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        // Clicking outside the inline editor commits it first (search pill
+        // itself and its clear button keep the editing session alive).
+        if (g_notch.clipEditSearch || g_notch.clipEditAdd) {
+            int paIdx = HitTestActionIndex(point);
+            int pk = (paIdx >= 0 && paIdx < static_cast<int>(g_notch.actions.size()))
+                         ? g_notch.actions[static_cast<size_t>(paIdx)].kind
+                         : -1;
+            if (pk != A_ClipSearch && pk != A_ClipSearchClear) EndClipEdit(true);
+        }
         g_notch.pressActive = true;
         g_notch.dragging = false;
         g_notch.pressHit = HitTest(point);
@@ -5932,12 +6183,20 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                 g_notch.volDragIndex = pa.param;
             } else if (pa.kind == A_ClipScrollTrack) {
                 g_notch.volDragKind = 4;
-                if (pa.rect.bottom > pa.rect.top && g_notch.clipMaxScroll > 0) {
-                    double fracY = static_cast<double>(point.y - pa.rect.top) /
-                                   static_cast<double>(pa.rect.bottom - pa.rect.top);
-                    if (fracY < 0.0) fracY = 0.0;
-                    if (fracY > 1.0) fracY = 1.0;
-                    g_notch.clipScroll = static_cast<int>(fracY * g_notch.clipMaxScroll + 0.5);
+                if (g_notch.clipMaxScroll > 0) {
+                    double frac = 0.0;
+                    if (pa.rect.right - pa.rect.left > pa.rect.bottom - pa.rect.top) {
+                        frac = pa.rect.right > pa.rect.left
+                                   ? static_cast<double>(point.x - pa.rect.left) /
+                                         static_cast<double>(pa.rect.right - pa.rect.left)
+                                   : 0.0;
+                    } else if (pa.rect.bottom > pa.rect.top) {
+                        frac = static_cast<double>(point.y - pa.rect.top) /
+                               static_cast<double>(pa.rect.bottom - pa.rect.top);
+                    }
+                    if (frac < 0.0) frac = 0.0;
+                    if (frac > 1.0) frac = 1.0;
+                    g_notch.clipScroll = static_cast<int>(frac * g_notch.clipMaxScroll + 0.5);
                 }
             }
         }
