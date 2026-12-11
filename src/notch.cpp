@@ -336,6 +336,12 @@ struct Notch {
     HFONT serif = nullptr;
     HFONT serifBig = nullptr;
     HFONT serifSmall = nullptr;
+    // Calm UI family (Calibri) used across the island.
+    HFONT calmBody = nullptr;
+    HFONT calmBodyBold = nullptr;
+    HFONT calmMeta = nullptr;
+    HFONT calmMetaBold = nullptr;
+    HFONT calmWord = nullptr;
     int clipFilter = 0; // 0 all, 1 pinned, 2 text, 3 images, 4 files
     std::wstring clipSearch;
     ULONGLONG clipToastUntil = 0;
@@ -1319,7 +1325,7 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         WNDPROC old = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(edit, GWLP_WNDPROC,
                                                                   reinterpret_cast<LONG_PTR>(InputEditProc)));
         SetWindowLongPtrW(edit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(old));
-        SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(theme::Font().body), TRUE);
+        SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(g_notch.calmBody), TRUE);
         return 0;
     }
     case WM_PAINT: {
@@ -1329,7 +1335,7 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         GetClientRect(hwnd, &rc);
         theme::FillSolid(dc, rc, g_notch.settings.light ? RGB(0xFF, 0xFF, 0xFF) : RGB(0x12, 0x16, 0x22));
         theme::DrawLabel(dc, g_inputHint, RECT{S(12), S(4), rc.right - S(12), S(26)},
-                         theme::Font().meta, g_notch.cSecondary);
+                         g_notch.calmMeta, g_notch.cSecondary);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -1891,11 +1897,11 @@ SizeWH CollapsedSize() {
     int width = S(28);
     if (info.eq) {
         width += S(20) + S(10) + EqWidth() + S(12);
-        width += std::min(static_cast<int>(measure(info.text, theme::Font().meta)), S(170)) + S(8);
+        width += std::min(static_cast<int>(measure(info.text, g_notch.calmMeta)), S(170)) + S(8);
     } else if (info.dot) {
-        width += S(16) + measure(info.text, info.kind == 4 ? theme::Font().mono : theme::Font().meta);
+        width += S(16) + measure(info.text, info.kind == 4 ? g_notch.calmMetaBold : g_notch.calmMeta);
     } else {
-        width += measure(info.text, theme::Font().meta) + S(8);
+        width += measure(info.text, g_notch.calmMeta) + S(8);
     }
     ReleaseDC(g_notch.hwnd, dc);
     int minW = S(118);
@@ -2238,7 +2244,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
         DrawEqGlow(dc, eqX, cy, true);
         DrawEqBars(dc, eqX, cy, true);
         DrawNotchLabel(dc, info.text, RECT{x, 0, eqX - S(10), height},
-                       theme::Font().meta, g_notch.cText, 0);
+                       g_notch.calmMeta, g_notch.cText, 0);
         return;
     }
     if (info.dot) {
@@ -2246,8 +2252,8 @@ void DrawCollapsed(HDC dc, int width, int height) {
         theme::FillEllipse(dc, RECT{x, cy - dotR, x + dotR * 2, cy + dotR}, info.dotColor);
         x += S(16);
     }
-    HFONT font = info.kind == 4 ? theme::Font().mono
-                                : (info.kind == 9 && g_notch.serif ? g_notch.serif : theme::Font().meta);
+    HFONT font = info.kind == 4 ? g_notch.calmMetaBold
+                                : (info.kind == 9 && g_notch.serif ? g_notch.serif : g_notch.calmMeta);
     COLORREF color = info.kind == 0 || info.kind == 1 || info.kind == 2 || info.kind == 10
                          ? info.dotColor
                          : g_notch.cText;
@@ -2307,7 +2313,7 @@ void Btn(HDC dc, const RECT& rect, const std::wstring& text, int kind, int param
     else if (style == 3) fg = RGB(0xFF, 0xFF, 0xFF);
     else if (style == 2 && hot) fg = RGB(0xFF, 0x9A, 0xA8);
     else fg = hot ? g_notch.cText : g_notch.cSecondary;
-    HFONT font = (style == 1 || style == 3) ? theme::Font().bodyBold : theme::Font().body;
+    HFONT font = (style == 1 || style == 3) ? g_notch.calmBodyBold : g_notch.calmBody;
     DrawNotchLabel(dc, text, r, font, fg, 1);
 }
 
@@ -2511,12 +2517,12 @@ const wchar_t* ScreenMonogram(int screen) {
 }
 
 HFONT MonogramFont(int screen) {
-    return screen == SCR_MUSIC ? theme::Font().icon : theme::Font().metaBold;
+    return screen == SCR_MUSIC ? theme::Font().icon : g_notch.calmMetaBold;
 }
 
-HFONT SerifFont() { return g_notch.serif ? g_notch.serif : theme::Font().wordmark; }
+HFONT SerifFont() { return g_notch.serif ? g_notch.serif : g_notch.calmWord; }
 
-HFONT SerifSmallFont() { return g_notch.serifSmall ? g_notch.serifSmall : theme::Font().metaBold; }
+HFONT SerifSmallFont() { return g_notch.serifSmall ? g_notch.serifSmall : g_notch.calmMetaBold; }
 
 // Dot-matrix digits (3x5) for timers, like the reference focus card.
 void DrawDotMatrix(HDC dc, const std::wstring& text, int cx, int y, int pitch, COLORREF color) {
@@ -2806,7 +2812,7 @@ void DrawChrome(HDC dc, int width) {
         wchar_t buf[16]{};
         swprintf_s(buf, L"%d%%", pct);
         RECT txt{gear.left - S(84), gear.top, gear.left - S(34), gear.bottom};
-        DrawNotchLabel(dc, buf, txt, theme::Font().meta, RGB(0xB5, 0xB5, 0xB5), 2);
+        DrawNotchLabel(dc, buf, txt, g_notch.calmMeta, RGB(0xB5, 0xB5, 0xB5), 2);
         RECT bat{gear.left - S(20), (gear.top + gear.bottom) / 2 - S(4),
                  gear.left - S(7), (gear.top + gear.bottom) / 2 + S(4)};
         theme::StrokeRound(dc, bat, S(3), RGB(0x8A, 0x8A, 0x8A));
@@ -2834,7 +2840,7 @@ void DrawChrome(HDC dc, int width) {
             bool hot = ActionHot(A_MenuItem, i);
             if (hot) theme::FillRound(dc, item, S(8), RGB(0x2A, 0x2A, 0x2E));
             DrawNotchLabel(dc, kItems[i].label, RECT{item.left + S(12), item.top, item.right - S(12), item.bottom},
-                           theme::Font().body,
+                           g_notch.calmBody,
                            kItems[i].danger ? RGB(0xF0, 0x4C, 0x4C) : g_notch.cText, 0);
             RegAction(item, A_MenuItem, i);
             if (i < 2) theme::FillSolid(dc, RECT{item.left + S(12), item.bottom, item.right - S(12), item.bottom + 1}, g_notch.cHairline);
@@ -2869,7 +2875,7 @@ void PaintHome(HDC dc, int width, int height) {
         // All-menus launcher (last cluster tab).
         DrawNotchLabel(dc, TrWord(17), RECT{pad, S(46), pad + S(300), S(76)}, SerifFont(), g_notch.cText, 0);
         DrawNotchLabel(dc, L"Every menu, one place", RECT{pad + S(150), S(54), width - pad, S(72)},
-                       theme::Font().meta, g_notch.cMuted, 0);
+                       g_notch.calmMeta, g_notch.cMuted, 0);
         struct TileDef { int screen; const wchar_t* sub; COLORREF top; COLORREF bot; };
         static const TileDef kTiles[12] = {
             {SCR_MUSIC, L"Lyrics & controls", RGB(0xC2, 0x3B, 0x2E), RGB(0xE8, 0x73, 0x4A)},
@@ -2921,7 +2927,7 @@ void PaintHome(HDC dc, int width, int height) {
                            SerifSmallFont(), RGB(255, 255, 255), 1);
             DrawNotchLabel(dc, kTiles[i].sub,
                            RECT{tile.left + S(4), tile.top + scenicH + S(15), tile.right - S(4), tile.bottom - S(1)},
-                           theme::Font().meta, g_notch.cMuted, 1);
+                           g_notch.calmMeta, g_notch.cMuted, 1);
             RegAction(tile, A_Tab, kTiles[i].screen);
         }
         return;
@@ -2943,7 +2949,7 @@ void PaintHome(HDC dc, int width, int height) {
                    shown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = shown ? g_notch.music.artist : L"Play a song in Spotify or your browser";
     if (shown && !g_notch.music.app.empty() && !artist.empty()) artist += L" · " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(82), width - pad, S(102)}, theme::Font().meta,
+    DrawNotchLabel(dc, artist, RECT{textX, S(82), width - pad, S(102)}, g_notch.calmMeta,
                    g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
@@ -2969,8 +2975,8 @@ void PaintHome(HDC dc, int width, int height) {
             theme::FillRound(dc, filled, S(2), tintMid);
         }
     }
-    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, theme::Font().meta, tintMid, 0);
-    DrawNotchLabel(dc, FormatClock(dur), durR, theme::Font().meta, tintMid, 2);
+    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmMeta, tintMid, 0);
+    DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMeta, tintMid, 2);
 
     // Grouped transport cluster: list · prev · play · next · headphones.
     int playSize = S(42), sideSize = S(34), iconSize = S(30);
@@ -2986,7 +2992,7 @@ void PaintHome(HDC dc, int width, int height) {
     g_notch.prevRect = prevR;
     g_notch.playRect = playR;
     g_notch.nextRect = nextR;
-    DrawNotchLabel(dc, L"\x2630", listR, theme::Font().body, g_notch.cSecondary, 1);
+    DrawNotchLabel(dc, L"\x2630", listR, g_notch.calmBody, g_notch.cSecondary, 1);
     RegAction(listR, A_OpenMain, 0);
     {
         int i1 = RegAction(prevR, A_Prev, 0);
@@ -3050,7 +3056,7 @@ void PaintMusic(HDC dc, int width, int height) {
                    SerifFont(), musicShown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = musicShown ? g_notch.music.artist : L"Nothing is playing right now";
     if (musicShown && !g_notch.music.app.empty() && !artist.empty()) artist += L" · " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(82), sepX - S(10), S(100)}, theme::Font().meta,
+    DrawNotchLabel(dc, artist, RECT{textX, S(82), sepX - S(10), S(100)}, g_notch.calmMeta,
                    g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
@@ -3084,8 +3090,8 @@ void PaintMusic(HDC dc, int width, int height) {
             g.FillPath(&brush, &fillPath);
         }
     }
-    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, theme::Font().mono, tintBright, 0);
-    DrawNotchLabel(dc, FormatClock(dur), durR, theme::Font().mono, tintBright, 2);
+    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmMetaBold, tintBright, 0);
+    DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMetaBold, tintBright, 2);
 
     // Transport: ghost glyphs like the video (no filled circle).
     int ctrlY = S(148);
@@ -3111,7 +3117,7 @@ void PaintMusic(HDC dc, int width, int height) {
     // list icon (opens main window) bottom-left, headphones (volume) right of left column
     {
         RECT listR{pad, ctrlY + S(6), pad + S(34), ctrlY + S(6) + S(34)};
-        DrawNotchLabel(dc, L"\x2630", listR, theme::Font().body, g_notch.cSecondary, 1);
+        DrawNotchLabel(dc, L"\x2630", listR, g_notch.calmBody, g_notch.cSecondary, 1);
         RegAction(listR, A_OpenMain, 0);
         RECT hpR{sepX - S(44), ctrlY + S(6), sepX - S(10), ctrlY + S(6) + S(34)};
         DrawHeadphones(dc, hpR, g_notch.cSecondary);
@@ -3123,26 +3129,26 @@ void PaintMusic(HDC dc, int width, int height) {
         int lw = width - pad - lx;
         RECT transBtn{width - pad - S(28), S(52), width - pad, S(52) + S(28)};
         theme::FillRound(dc, transBtn, S(14), RGB(0x1C, 0x1C, 0x1E));
-        DrawNotchLabel(dc, L"\x6587", transBtn, theme::Font().meta, g_notch.cSecondary, 1);
+        DrawNotchLabel(dc, L"\x6587", transBtn, g_notch.calmMeta, g_notch.cSecondary, 1);
         RegAction(transBtn, A_Tab, SCR_TRANSLATE);
         if (!musicShown) {
             DrawTextLines(dc, L"Play something in Spotify or your browser — synced lyrics appear here.",
-                          RECT{lx, S(96), width - pad, contentBottom}, theme::Font().meta, g_notch.cMuted, S(18));
+                          RECT{lx, S(96), width - pad, contentBottom}, g_notch.calmMeta, g_notch.cMuted, S(18));
         } else if (g_notch.lyrics.empty()) {
             DrawTextLines(dc, g_notch.lyricLoading ? L"Finding lyrics…" : L"No lyrics found for this track.",
-                          RECT{lx, S(96), width - pad, contentBottom}, theme::Font().meta, g_notch.cMuted, S(18));
+                          RECT{lx, S(96), width - pad, contentBottom}, g_notch.calmMeta, g_notch.cMuted, S(18));
         } else {
             int curIdx = CurrentLyricIndex(pos);
             int showIdx = curIdx >= 0 ? curIdx : 0;
             if (showIdx > 0) {
                 DrawNotchLabel(dc, g_notch.lyrics[static_cast<size_t>(showIdx - 1)].text,
-                               RECT{lx, S(62), width - pad, S(84)}, theme::Font().meta, g_notch.cMuted, 0);
+                               RECT{lx, S(62), width - pad, S(84)}, g_notch.calmMeta, g_notch.cMuted, 0);
             }
             DrawTextLines(dc, g_notch.lyrics[static_cast<size_t>(showIdx)].text,
-                          RECT{lx, S(88), width - pad, S(140)}, theme::Font().wordmark, g_notch.cText, S(22));
+                          RECT{lx, S(88), width - pad, S(140)}, g_notch.calmWord, g_notch.cText, S(22));
             if (showIdx + 1 < static_cast<int>(g_notch.lyrics.size())) {
                 DrawTextLines(dc, g_notch.lyrics[static_cast<size_t>(showIdx + 1)].text,
-                              RECT{lx, S(146), width - pad, S(196)}, theme::Font().meta, g_notch.cSecondary, S(18));
+                              RECT{lx, S(146), width - pad, S(196)}, g_notch.calmMeta, g_notch.cSecondary, S(18));
             }
         }
         (void)lw;
@@ -3165,7 +3171,7 @@ void PaintTimer(HDC dc, int width, int height) {
                      segR.bottom - S(2)};
             bool on = g_notch.timerMode == i;
             if (on) theme::FillRound(dc, seg, S(13), RGB(0xFF, 0xFF, 0xFF));
-            DrawNotchLabel(dc, labels[i], seg, on ? theme::Font().bodyBold : theme::Font().body,
+            DrawNotchLabel(dc, labels[i], seg, on ? g_notch.calmBodyBold : g_notch.calmBody,
                            on ? RGB(0x08, 0x08, 0x08) : g_notch.cSecondary, 1);
             RegAction(seg, A_ModeTab, i);
         }
@@ -3182,7 +3188,7 @@ void PaintTimer(HDC dc, int width, int height) {
             DrawDotMatrix(dc, big, (card.left + card.right) / 2, card.top + S(36), S(10), RGB(255, 255, 255));
             DrawNotchLabel(dc, g_notch.swRunning ? L"Running" : L"Ready",
                            RECT{card.left, card.top + S(96), card.right, card.top + S(118)},
-                           theme::Font().meta, RGB(235, 242, 255), 1);
+                           g_notch.calmMeta, RGB(235, 242, 255), 1);
             int bw = S(140), bh = S(34), gap = S(10);
             int total = bw * 2 + gap;
             int x0 = (width - total) / 2;
@@ -3209,7 +3215,7 @@ void PaintTimer(HDC dc, int width, int height) {
             DrawNotchLabel(dc, std::wstring(g_notch.focusWork ? L"Focus" : L"Break") + L" · " +
                                    std::to_wstring(g_notch.focusSessions) + L" session(s) done",
                            RECT{card.left, card.top + S(102), card.right, card.top + S(122)},
-                           theme::Font().meta, RGB(240, 235, 255), 1);
+                           g_notch.calmMeta, RGB(240, 235, 255), 1);
             int bw = S(140), bh = S(34), gap = S(10);
             int total = bw * 2 + gap;
             int x0 = (width - total) / 2;
@@ -3229,7 +3235,7 @@ void PaintTimer(HDC dc, int width, int height) {
             wchar_t buf[64]{};
             swprintf_s(buf, L"Alarm %02d:%02d", ra.hour, ra.minute);
             DrawNotchLabel(dc, buf, RECT{banner.left + S(14), banner.top, banner.left + S(200), banner.bottom},
-                           theme::Font().bodyBold, RGB(255, 255, 255), 0);
+                           g_notch.calmBodyBold, RGB(255, 255, 255), 0);
             Btn(dc, RECT{banner.right - S(210), banner.top + S(9), banner.right - S(146), banner.bottom - S(9)},
                 L"Snooze 5m", A_AlarmSnooze, 0, 0);
             Btn(dc, RECT{banner.right - S(138), banner.top + S(9), banner.right - S(14), banner.bottom - S(9)},
@@ -3241,7 +3247,7 @@ void PaintTimer(HDC dc, int width, int height) {
         y += S(36);
         if (g_notch.alarms.empty()) {
             DrawNotchLabel(dc, L"No alarms yet.", RECT{pad, y + S(20), width - pad, y + S(48)},
-                           theme::Font().meta, g_notch.cMuted, 1);
+                           g_notch.calmMeta, g_notch.cMuted, 1);
         }
         for (int i = 0; i < static_cast<int>(g_notch.alarms.size()) && y + S(40) <= bottom; ++i) {
             AlarmItem& a = g_notch.alarms[static_cast<size_t>(i)];
@@ -3253,7 +3259,7 @@ void PaintTimer(HDC dc, int width, int height) {
                            SerifFont(), a.enabled ? g_notch.cText : g_notch.cMuted, 0);
             DrawNotchLabel(dc, a.enabled ? L"Daily" : L"Off",
                            RECT{row.left + S(122), row.top, row.right - S(170), row.bottom},
-                           theme::Font().meta, g_notch.cMuted, 0);
+                           g_notch.calmMeta, g_notch.cMuted, 0);
             RegAction(row, A_AlarmToggle, i);
             Btn(dc, RECT{row.right - S(120), row.top + S(7), row.right - S(52), row.bottom - S(7)},
                 a.enabled ? L"On" : L"Off", A_AlarmToggle, i, a.enabled ? 1 : 0);
@@ -3275,7 +3281,7 @@ void PaintTimer(HDC dc, int width, int height) {
     int y = S(134);
     if (g_notch.timers.empty()) {
         DrawNotchLabel(dc, L"Start a timer, then get back to work.",
-                       RECT{pad, y + S(26), width - pad, y + S(52)}, theme::Font().meta, g_notch.cMuted, 1);
+                       RECT{pad, y + S(26), width - pad, y + S(52)}, g_notch.calmMeta, g_notch.cMuted, 1);
         return;
     }
     for (int i = 0; i < static_cast<int>(g_notch.timers.size()); ++i) {
@@ -3288,12 +3294,12 @@ void PaintTimer(HDC dc, int width, int height) {
         ULONGLONG rem = CountdownRemainingMs(t);
         std::wstring big = t.state == 3 ? L"Time's up!" : FormatRemaining(rem);
         DrawNotchLabel(dc, big, RECT{row.left + S(12), row.top + S(4), row.left + S(220), row.top + S(30)},
-                       theme::Font().monoBold, t.state == 3 ? kBlue : g_notch.cText, 0);
+                       g_notch.calmMetaBold, t.state == 3 ? kBlue : g_notch.cText, 0);
         std::wstring stateText = t.state == 1 ? L"Running" : t.state == 2 ? L"Paused" : t.state == 3 ? L"Done" : L"";
         if (!stateText.empty()) {
             DrawNotchLabel(dc, stateText + L" · " + FormatClock(static_cast<std::int64_t>(t.total) * 10000),
                            RECT{row.left + S(12), row.top + S(32), row.left + S(220), row.bottom - S(4)},
-                           theme::Font().meta, g_notch.cMuted, 0);
+                           g_notch.calmMeta, g_notch.cMuted, 0);
         }
         RECT track{row.left + S(12), row.bottom - S(9), row.right - S(170), row.bottom - S(5)};
         double fr = t.total ? 1.0 - static_cast<double>(rem) / static_cast<double>(t.total) : 0;
@@ -3328,15 +3334,15 @@ void PaintClipboard(HDC dc, int width, int height) {
     if (search.right < search.left + S(80)) search.left = pad;
     theme::FillRound(dc, search, S(15), RGB(0x1C, 0x1C, 0x1E));
     std::wstring searchText = g_notch.clipSearch.empty() ? L"Search" : g_notch.clipSearch;
-    DrawNotchLabel(dc, L"\x2315 " + searchText, search, theme::Font().body,
+    DrawNotchLabel(dc, L"\x2315 " + searchText, search, g_notch.calmBody,
                    g_notch.clipSearch.empty() ? g_notch.cMuted : g_notch.cText, 1);
     RegAction(search, A_ClipSearch, 0);
     DrawNotchLabel(dc, L"Clipboard", RECT{pad, S(48), pad + S(120), S(48) + S(30)}, SerifFont(), g_notch.cText, 0);
-    DrawNotchLabel(dc, L"+", addBtn, theme::Font().body, g_notch.cSecondary, 1);
+    DrawNotchLabel(dc, L"+", addBtn, g_notch.calmBody, g_notch.cSecondary, 1);
     RegAction(addBtn, A_ClipAddText, 0);
-    DrawNotchLabel(dc, L"\x2197", filesBtn, theme::Font().body, g_notch.cSecondary, 1);
+    DrawNotchLabel(dc, L"\x2197", filesBtn, g_notch.calmBody, g_notch.cSecondary, 1);
     RegAction(filesBtn, A_Tab, SCR_FILES);
-    DrawNotchLabel(dc, L"×", clearBtn, theme::Font().bodyBold, RGB(0xF0, 0x4C, 0x4C), 1);
+    DrawNotchLabel(dc, L"×", clearBtn, g_notch.calmBodyBold, RGB(0xF0, 0x4C, 0x4C), 1);
     RegAction(clearBtn, A_ClipClear, 0);
 
     // Filter chips: All / Pinned / Text / Images / Files with counts.
@@ -3353,12 +3359,12 @@ void PaintClipboard(HDC dc, int width, int height) {
     int chipY = S(88), chipH = S(28), cx2 = pad;
     for (int i = 0; i < 5; ++i) {
         std::wstring label = std::wstring(kFilters[i].name) + L" " + std::to_wstring(counts[i]);
-        SIZE ts = theme::MeasureText(dc, label, theme::Font().body);
+        SIZE ts = theme::MeasureText(dc, label, g_notch.calmBody);
         int cw = ts.cx + S(28);
         RECT chip{cx2, chipY, cx2 + cw, chipY + chipH};
         bool on = g_notch.clipFilter == kFilters[i].f;
         theme::FillRound(dc, chip, chipH / 2, on ? kBlue : RGB(0x1C, 0x1C, 0x1E));
-        DrawNotchLabel(dc, label, chip, on ? theme::Font().bodyBold : theme::Font().body,
+        DrawNotchLabel(dc, label, chip, on ? g_notch.calmBodyBold : g_notch.calmBody,
                        on ? RGB(255, 255, 255) : g_notch.cSecondary, 1);
         RegAction(chip, A_ClipFilter, kFilters[i].f);
         cx2 += cw + S(8);
@@ -3411,16 +3417,16 @@ void PaintClipboard(HDC dc, int width, int height) {
                 g2.DrawPath(&pen, &p);
             }
             DrawNotchLabel(dc, L"\x2193", RECT{zone.left, zone.top + S(22), zone.right, zone.top + S(58)},
-                           theme::Font().bodyBold, RGB(255, 255, 255), 1);
+                           g_notch.calmBodyBold, RGB(255, 255, 255), 1);
             DrawNotchLabel(dc, L"Copied items appear here.",
                            RECT{zone.left + S(16), zone.top + S(64), zone.right - S(16), zone.top + S(92)},
                            SerifFont(), RGB(255, 255, 255), 1);
             DrawNotchLabel(dc, L"Drag & drop files or images here to pin quickly",
                            RECT{zone.left + S(16), zone.top + S(94), zone.right - S(16), zone.top + S(114)},
-                           theme::Font().meta, RGB(235, 244, 255), 1);
+                           g_notch.calmMeta, RGB(235, 244, 255), 1);
         } else {
             DrawNotchLabel(dc, L"Nothing matches.", RECT{pad, contentY + S(40), width - pad, contentY + S(80)},
-                           theme::Font().meta, g_notch.cMuted, 1);
+                           g_notch.calmMeta, g_notch.cMuted, 1);
         }
         return;
     }
@@ -3482,35 +3488,35 @@ void PaintClipboard(HDC dc, int width, int height) {
                 }
                 DrawNotchLabel(dc, FileNameOf(c.text),
                                RECT{card.left + S(10), card.bottom - S(24), card.right - S(56), card.bottom - S(4)},
-                               theme::Font().meta, g_notch.cSecondary, 0);
+                               g_notch.calmMeta, g_notch.cSecondary, 0);
                 DrawNotchLabel(dc, c.extra, RECT{card.right - S(62), card.bottom - S(24), card.right - S(10), card.bottom - S(4)},
-                               theme::Font().meta, g_notch.cMuted, 2);
+                               g_notch.calmMeta, g_notch.cMuted, 2);
             } else if (c.kind == 2) {
                 DrawNotchLabel(dc, L"\x25A6", RECT{card.left + S(10), card.top + S(8), card.right - S(10), card.top + S(40)},
                                theme::Font().icon, g_notch.cSecondary, 0);
                 DrawTextLines(dc, FileNameOf(c.text),
                               RECT{card.left + S(10), card.top + S(42), card.right - S(10), card.bottom - S(28)},
-                              theme::Font().bodyBold, g_notch.cText, S(17));
+                              g_notch.calmBodyBold, g_notch.cText, S(17));
                 DrawNotchLabel(dc, c.extra, RECT{card.left + S(10), card.bottom - S(24), card.right - S(10), card.bottom - S(4)},
-                               theme::Font().meta, g_notch.cMuted, 0);
+                               g_notch.calmMeta, g_notch.cMuted, 0);
             } else {
                 DrawTextLines(dc, c.text,
                               RECT{card.left + S(10), card.top + S(10), card.right - S(10), card.bottom - S(28)},
-                              theme::Font().body, g_notch.cText, S(17));
+                              g_notch.calmBody, g_notch.cText, S(17));
                 DrawNotchLabel(dc, c.pinned ? L"Pinned" : L"Text",
                                RECT{card.left + S(10), card.bottom - S(24), card.right - S(10), card.bottom - S(4)},
-                               theme::Font().meta, c.pinned ? kBlue : g_notch.cMuted, 0);
+                               g_notch.calmMeta, c.pinned ? kBlue : g_notch.cMuted, 0);
             }
             // hover pin/delete chips (registered last = hit first)
             if (hot) {
                 RECT pinB{card.right - S(34), card.top + S(8), card.right - S(8), card.top + S(34)};
                 theme::FillRound(dc, pinB, S(13), RGB(0x24, 0x24, 0x24));
-                DrawNotchLabel(dc, c.pinned ? L"★" : L"☆", pinB, theme::Font().meta,
+                DrawNotchLabel(dc, c.pinned ? L"★" : L"☆", pinB, g_notch.calmMeta,
                                c.pinned ? kBlue : g_notch.cSecondary, 1);
                 RegAction(pinB, A_ClipPin, i);
                 RECT delB{card.right - S(64), card.top + S(8), card.right - S(38), card.top + S(34)};
                 theme::FillRound(dc, delB, S(13), RGB(0x24, 0x24, 0x24));
-                DrawNotchLabel(dc, L"×", delB, theme::Font().bodyBold, RGB(0xF0, 0x4C, 0x4C), 1);
+                DrawNotchLabel(dc, L"×", delB, g_notch.calmBodyBold, RGB(0xF0, 0x4C, 0x4C), 1);
                 RegAction(delB, A_ClipDel, i);
             }
         }
@@ -3537,11 +3543,11 @@ void PaintFiles(HDC dc, int width, int height) {
     int bottom = height - S(12);
     DrawNotchLabel(dc, L"File tray", RECT{pad, S(48), pad + S(240), S(78)}, SerifFont(), g_notch.cText, 0);
     DrawNotchLabel(dc, L"Drop files on the island to park them here", RECT{pad + S(150), S(54), width - pad - S(180), S(74)},
-                   theme::Font().meta, g_notch.cMuted, 0);
+                   g_notch.calmMeta, g_notch.cMuted, 0);
     int y = S(86);
     if (g_notch.fileTray.empty()) {
         DrawNotchLabel(dc, L"Nothing parked yet. Drag a file onto the island.",
-                       RECT{pad, y + S(60), width - pad, y + S(100)}, theme::Font().meta, g_notch.cMuted, 1);
+                       RECT{pad, y + S(60), width - pad, y + S(100)}, g_notch.calmMeta, g_notch.cMuted, 1);
         return;
     }
     int rowH = S(48), rowGap = S(6);
@@ -3560,9 +3566,9 @@ void PaintFiles(HDC dc, int width, int height) {
         DrawNotchLabel(dc, L"\x25A6", icon, theme::Font().icon, g_notch.cSecondary, 1);
         DrawNotchLabel(dc, FileNameOf(path),
                        RECT{icon.right + S(10), row.top + S(3), row.right - S(210), row.top + S(26)},
-                       theme::Font().bodyBold, g_notch.cText, 0);
+                       g_notch.calmBodyBold, g_notch.cText, 0);
         DrawNotchLabel(dc, path, RECT{icon.right + S(10), row.top + S(26), row.right - S(210), row.bottom - S(3)},
-                       theme::Font().meta, g_notch.cMuted, 0);
+                       g_notch.calmMeta, g_notch.cMuted, 0);
         RegAction(row, A_FileOpen, i);
         Btn(dc, RECT{row.right - S(206), row.top + S(11), row.right - S(138), row.bottom - S(11)},
             L"Open", A_FileOpen, i, 1);
@@ -3585,7 +3591,7 @@ void PaintPlan(HDC dc, int width, int height) {
             RECT seg{segR.left + S(2) + i * segW, segR.top + S(2), segR.left + S(2) + (i + 1) * segW, segR.bottom - S(2)};
             bool on = g_notch.planTab == i;
             if (on) theme::FillRound(dc, seg, S(13), RGB(0xFF, 0xFF, 0xFF));
-            DrawNotchLabel(dc, tabs[i], seg, on ? theme::Font().bodyBold : theme::Font().body,
+            DrawNotchLabel(dc, tabs[i], seg, on ? g_notch.calmBodyBold : g_notch.calmBody,
                            on ? RGB(0x08, 0x08, 0x08) : g_notch.cSecondary, 1);
             RegAction(seg, A_PlanTab, i);
         }
@@ -3596,14 +3602,14 @@ void PaintPlan(HDC dc, int width, int height) {
         RECT add{pad, addY, width - pad, addY + S(30)};
         theme::FillRound(dc, add, S(15), RGB(0x1C, 0x1C, 0x1E));
         DrawNotchLabel(dc, label, RECT{add.left + S(16), add.top, add.right - S(16), add.bottom},
-                       theme::Font().body, g_notch.cSecondary, 0);
+                       g_notch.calmBody, g_notch.cSecondary, 0);
         RegAction(add, kind, 0);
     };
     if (g_notch.planTab == 0) {
         addPill(L"+  Add a task...", A_TaskAdd);
         if (g_notch.tasks.empty()) {
             DrawNotchLabel(dc, L"No tasks yet. Add today's top three.",
-                           RECT{pad, y + S(40), width - pad, y + S(70)}, theme::Font().meta, g_notch.cMuted, 1);
+                           RECT{pad, y + S(40), width - pad, y + S(70)}, g_notch.calmMeta, g_notch.cMuted, 1);
             return;
         }
         int rowH = S(40), rowGap = S(4);
@@ -3620,13 +3626,13 @@ void PaintPlan(HDC dc, int width, int height) {
             RECT box{row.left + S(8), row.top + S(10), row.left + S(8) + S(20), row.top + S(10) + S(20)};
             if (t.done) {
                 theme::FillRound(dc, box, S(10), kBlue);
-                DrawNotchLabel(dc, L"✓", box, theme::Font().bodyBold, RGB(255, 255, 255), 1);
+                DrawNotchLabel(dc, L"✓", box, g_notch.calmBodyBold, RGB(255, 255, 255), 1);
             } else {
                 theme::StrokeRound(dc, box, S(10), g_notch.cMuted, 1.5f);
             }
             RegAction(box, A_TaskToggle, i);
             DrawNotchLabel(dc, t.text, RECT{box.right + S(10), row.top, row.right - S(50), row.bottom},
-                           theme::Font().body, t.done ? g_notch.cMuted : g_notch.cText, 0);
+                           g_notch.calmBody, t.done ? g_notch.cMuted : g_notch.cText, 0);
             RegAction(RECT{box.right + S(10), row.top, row.right - S(50), row.bottom}, A_TaskToggle, i);
             Btn(dc, RECT{row.right - S(42), row.top + S(7), row.right - S(8), row.bottom - S(7)},
                 L"×", A_TaskDel, i, 2);
@@ -3637,7 +3643,7 @@ void PaintPlan(HDC dc, int width, int height) {
         addPill(L"+  Add a note...", A_NoteAdd);
         if (g_notch.notes.empty()) {
             DrawNotchLabel(dc, L"No notes yet. Jot things down here.",
-                           RECT{pad, y + S(40), width - pad, y + S(70)}, theme::Font().meta, g_notch.cMuted, 1);
+                           RECT{pad, y + S(40), width - pad, y + S(70)}, g_notch.calmMeta, g_notch.cMuted, 1);
             return;
         }
         int rowH = S(40), rowGap = S(4);
@@ -3652,7 +3658,7 @@ void PaintPlan(HDC dc, int width, int height) {
             if (ActionHot(A_NoteCopy, i)) theme::FillRound(dc, row, S(10), RGB(0x14, 0x14, 0x14));
             DrawNotchLabel(dc, g_notch.notes[static_cast<size_t>(i)],
                            RECT{row.left + S(12), row.top, row.right - S(50), row.bottom},
-                           theme::Font().body, g_notch.cText, 0);
+                           g_notch.calmBody, g_notch.cText, 0);
             RegAction(row, A_NoteCopy, i);
             Btn(dc, RECT{row.right - S(42), row.top + S(7), row.right - S(8), row.bottom - S(7)},
                 L"×", A_NoteDel, i, 2);
@@ -3662,7 +3668,7 @@ void PaintPlan(HDC dc, int width, int height) {
     addPill(L"+  Add an event...  (18:30 Dentist)", A_EventAdd);
     if (g_notch.events.empty()) {
         DrawNotchLabel(dc, L"No events yet. Try: tomorrow 9:00 Standup",
-                       RECT{pad, y + S(40), width - pad, y + S(70)}, theme::Font().meta, g_notch.cMuted, 1);
+                       RECT{pad, y + S(40), width - pad, y + S(70)}, g_notch.calmMeta, g_notch.cMuted, 1);
         return;
     }
     int rowH = S(40), rowGap = S(4);
@@ -3679,9 +3685,9 @@ void PaintPlan(HDC dc, int width, int height) {
         wchar_t buf[48]{};
         swprintf_s(buf, L"%02d-%02d %02d:%02d", e.when.wMonth, e.when.wDay, e.when.wHour, e.when.wMinute);
         DrawNotchLabel(dc, buf, RECT{row.left + S(12), row.top, row.left + S(150), row.bottom},
-                       theme::Font().mono, g_notch.cSecondary, 0);
+                       g_notch.calmMetaBold, g_notch.cSecondary, 0);
         DrawNotchLabel(dc, e.title, RECT{row.left + S(160), row.top, row.right - S(50), row.bottom},
-                       theme::Font().body, g_notch.cText, 0);
+                       g_notch.calmBody, g_notch.cText, 0);
         Btn(dc, RECT{row.right - S(42), row.top + S(7), row.right - S(8), row.bottom - S(7)},
             L"×", A_EventDel, i, 2);
     }
@@ -3695,12 +3701,12 @@ void PaintWeather(HDC dc, int width, int height) {
     Btn(dc, RECT{width - pad - S(96), S(50), width - pad, S(50) + S(28)}, L"City…", A_WeatherCity, 0, 0);
     if (g_notch.weatherLoading) {
         DrawNotchLabel(dc, L"Updating weather…", RECT{pad, S(110), width - pad, S(150)},
-                       theme::Font().body, g_notch.cSecondary, 1);
+                       g_notch.calmBody, g_notch.cSecondary, 1);
         return;
     }
     if (!g_weatherOkOut) {
         DrawTextLines(dc, L"No weather yet — check your connection, or set a city.",
-                      RECT{pad, S(104), width - pad, S(180)}, theme::Font().meta, g_notch.cMuted, S(18));
+                      RECT{pad, S(104), width - pad, S(180)}, g_notch.calmMeta, g_notch.cMuted, S(18));
         return;
     }
     DrawNotchLabel(dc, g_weatherCityOut.empty() ? L"Auto-detected" : g_weatherCityOut,
@@ -3712,9 +3718,9 @@ void PaintWeather(HDC dc, int width, int height) {
                    RECT{pad + S(250), S(130), width - pad, S(158)}, SerifFont(), g_notch.cSecondary, 0);
     wchar_t windBuf[80]{};
     swprintf_s(windBuf, L"Wind %.0f km/h · %s", g_weatherWindOut, g_weatherDayOut ? L"Day" : L"Night");
-    DrawNotchLabel(dc, windBuf, RECT{pad + S(250), S(160), width - pad, S(182)}, theme::Font().meta, g_notch.cMuted, 0);
+    DrawNotchLabel(dc, windBuf, RECT{pad + S(250), S(160), width - pad, S(182)}, g_notch.calmMeta, g_notch.cMuted, 0);
     DrawNotchLabel(dc, L"Open-Meteo · free, no key · updates every 30 min",
-                   RECT{pad, S(196), width - pad, S(216)}, theme::Font().meta, g_notch.cMuted, 0);
+                   RECT{pad, S(196), width - pad, S(216)}, g_notch.calmMeta, g_notch.cMuted, 0);
 }
 
 void PaintVolume(HDC dc, int width, int height) {
@@ -3727,16 +3733,16 @@ void PaintVolume(HDC dc, int width, int height) {
     int pctX = sliderX + sliderW + S(10);
     int pillX = pctX + S(52);
     int pillW = width - pad - pillX;
-    DrawNotchLabel(dc, L"Volume", RECT{sliderX, S(84), sliderX + sliderW, S(102)}, theme::Font().meta, g_notch.cMuted, 1);
-    DrawNotchLabel(dc, L"Device", RECT{pillX, S(84), pillX + pillW, S(102)}, theme::Font().meta, g_notch.cMuted, 1);
+    DrawNotchLabel(dc, L"Volume", RECT{sliderX, S(84), sliderX + sliderW, S(102)}, g_notch.calmMeta, g_notch.cMuted, 1);
+    DrawNotchLabel(dc, L"Device", RECT{pillX, S(84), pillX + pillW, S(102)}, g_notch.calmMeta, g_notch.cMuted, 1);
     int y = S(108);
-    DrawNotchLabel(dc, L"▾  System", RECT{pad, y, pad + S(180), y + S(24)}, theme::Font().bodyBold, g_notch.cText, 0);
+    DrawNotchLabel(dc, L"▾  System", RECT{pad, y, pad + S(180), y + S(24)}, g_notch.calmBodyBold, g_notch.cText, 0);
     y += S(28);
     auto devicePill = [&](const RECT& r, const std::wstring& text, int kind, int param, bool danger) {
         theme::FillRound(dc, r, S(9), RGB(0x12, 0x12, 0x12));
         theme::StrokeRound(dc, r, S(9), g_notch.cHairline);
         DrawNotchLabel(dc, text, RECT{r.left + S(10), r.top, r.right - S(10), r.bottom},
-                       theme::Font().meta, danger ? RGB(0xF0, 0x4C, 0x4C) : g_notch.cSecondary, 0);
+                       g_notch.calmMeta, danger ? RGB(0xF0, 0x4C, 0x4C) : g_notch.cSecondary, 0);
         if (kind != A_None) RegAction(r, kind, param);
     };
     // Output (master)
@@ -3744,7 +3750,7 @@ void PaintVolume(HDC dc, int width, int height) {
         RECT row{pad, y, width - pad, y + S(34)};
         DrawHeadphones(dc, RECT{row.left + S(2), row.top + S(4), row.left + S(26), row.bottom - S(4)}, g_notch.cText);
         DrawNotchLabel(dc, L"Output", RECT{row.left + S(32), row.top, row.left + S(150), row.bottom},
-                       theme::Font().bodyBold, g_notch.cText, 0);
+                       g_notch.calmBodyBold, g_notch.cText, 0);
         float level = 0.0f;
         bool mute = false;
         if (g_notch.masterVol) {
@@ -3758,7 +3764,7 @@ void PaintVolume(HDC dc, int width, int height) {
         RegAction(track, A_VolMaster, 0);
         wchar_t pct[16]{};
         swprintf_s(pct, L"%d%%", static_cast<int>(level * 100.0f + 0.5f));
-        DrawNotchLabel(dc, pct, RECT{pctX, row.top, pctX + S(48), row.bottom}, theme::Font().mono, g_notch.cMuted, 0);
+        DrawNotchLabel(dc, pct, RECT{pctX, row.top, pctX + S(48), row.bottom}, g_notch.calmMetaBold, g_notch.cMuted, 0);
         std::wstring dev = g_notch.outputDevice.empty() ? L"Default output" : g_notch.outputDevice;
         devicePill(RECT{pillX, row.top + S(3), pillX + pillW, row.bottom - S(3)}, dev, A_VolMute, 0, mute);
         y += S(34) + S(6);
@@ -3767,9 +3773,9 @@ void PaintVolume(HDC dc, int width, int height) {
     if (g_notch.captureVol) {
         RECT row{pad, y, width - pad, y + S(34)};
         DrawNotchLabel(dc, L"\x25CF", RECT{row.left + S(2), row.top, row.left + S(26), row.bottom},
-                       theme::Font().meta, g_notch.cText, 1);
+                       g_notch.calmMeta, g_notch.cText, 1);
         DrawNotchLabel(dc, L"Input", RECT{row.left + S(32), row.top, row.left + S(150), row.bottom},
-                       theme::Font().bodyBold, g_notch.cText, 0);
+                       g_notch.calmBodyBold, g_notch.cText, 0);
         float level = 0.0f;
         bool mute = false;
         g_notch.captureVol->GetMasterVolumeLevelScalar(&level);
@@ -3781,17 +3787,17 @@ void PaintVolume(HDC dc, int width, int height) {
         RegAction(track, A_VolCapture, 0);
         wchar_t pct[16]{};
         swprintf_s(pct, L"%d%%", static_cast<int>(level * 100.0f + 0.5f));
-        DrawNotchLabel(dc, pct, RECT{pctX, row.top, pctX + S(48), row.bottom}, theme::Font().mono, g_notch.cMuted, 0);
+        DrawNotchLabel(dc, pct, RECT{pctX, row.top, pctX + S(48), row.bottom}, g_notch.calmMetaBold, g_notch.cMuted, 0);
         std::wstring dev = g_notch.inputDevice.empty() ? L"Default input" : g_notch.inputDevice;
         devicePill(RECT{pillX, row.top + S(3), pillX + pillW, row.bottom - S(3)}, dev, A_VolCaptureMute, 0, mute);
         y += S(34) + S(10);
     }
-    DrawNotchLabel(dc, L"▾  Applications", RECT{pad, y, pad + S(220), y + S(24)}, theme::Font().bodyBold, g_notch.cText, 0);
-    DrawNotchLabel(dc, L"Output", RECT{pillX, y, pillX + pillW, y + S(24)}, theme::Font().meta, g_notch.cMuted, 1);
+    DrawNotchLabel(dc, L"▾  Applications", RECT{pad, y, pad + S(220), y + S(24)}, g_notch.calmBodyBold, g_notch.cText, 0);
+    DrawNotchLabel(dc, L"Output", RECT{pillX, y, pillX + pillW, y + S(24)}, g_notch.calmMeta, g_notch.cMuted, 1);
     y += S(28);
     if (g_notch.volSessions.empty()) {
         DrawNotchLabel(dc, g_notch.volLoaded ? L"No app audio sessions right now." : L"Loading audio sessions…",
-                       RECT{pad, y + S(20), width - pad, y + S(52)}, theme::Font().meta, g_notch.cMuted, 1);
+                       RECT{pad, y + S(20), width - pad, y + S(52)}, g_notch.calmMeta, g_notch.cMuted, 1);
         return;
     }
     int rowH = S(36), rowGap = S(4);
@@ -3808,13 +3814,13 @@ void PaintVolume(HDC dc, int width, int height) {
             DrawIconEx(dc, row.left + S(4), row.top + S(9), vs.icon, S(18), S(18), 0, nullptr, DI_NORMAL);
         }
         DrawNotchLabel(dc, vs.name, RECT{row.left + S(28), row.top, row.left + S(180), row.bottom},
-                       theme::Font().bodyBold, g_notch.cText, 0);
+                       g_notch.calmBodyBold, g_notch.cText, 0);
         RECT track{sliderX, row.top + S(15), sliderX + sliderW, row.top + S(21)};
         SliderDraw(dc, track, vs.level, kGreen);
         RegAction(track, A_VolSession, si);
         wchar_t pct[16]{};
         swprintf_s(pct, L"%d%%", static_cast<int>(vs.level * 100.0f + 0.5f));
-        DrawNotchLabel(dc, pct, RECT{pctX, row.top, pctX + S(48), row.bottom}, theme::Font().mono, g_notch.cMuted, 0);
+        DrawNotchLabel(dc, pct, RECT{pctX, row.top, pctX + S(48), row.bottom}, g_notch.calmMetaBold, g_notch.cMuted, 0);
         devicePill(RECT{pillX, row.top + S(4), pillX + pillW, row.bottom - S(4)},
                    vs.muted ? L"Muted" : L"Default", A_VolSessionMute, si, vs.muted);
     }
@@ -3826,12 +3832,12 @@ void PaintAgents(HDC dc, int width, int height) {
     DrawNotchLabel(dc, L"Agents", RECT{pad, S(46), pad + S(200), S(76)}, SerifFont(), g_notch.cText, 0);
     {
         std::wstring run = L"Running on 127.0.0.1:47831";
-        SIZE ts = theme::MeasureText(dc, run, theme::Font().meta);
+        SIZE ts = theme::MeasureText(dc, run, g_notch.calmMeta);
         int tx = width - pad - ts.cx - S(18);
         int dotR = S(3);
         int cy = S(60);
         theme::FillEllipse(dc, RECT{tx - S(12), cy - dotR, tx - S(12) + dotR * 2, cy + dotR}, kGreen);
-        DrawNotchLabel(dc, run, RECT{tx, S(48), width - pad, S(72)}, theme::Font().meta, g_notch.cSecondary, 0);
+        DrawNotchLabel(dc, run, RECT{tx, S(48), width - pad, S(72)}, g_notch.calmMeta, g_notch.cSecondary, 0);
     }
     // Three step cards.
     {
@@ -3847,7 +3853,7 @@ void PaintAgents(HDC dc, int width, int height) {
             DrawNotchLabel(dc, num, RECT{card.left + S(12), card.top, card.left + S(36), card.bottom},
                            SerifFont(), kBlue, 0);
             DrawNotchLabel(dc, steps[i], RECT{card.left + S(34), card.top, card.right - S(10), card.bottom},
-                           theme::Font().body, g_notch.cText, 0);
+                           g_notch.calmBody, g_notch.cText, 0);
         }
     }
     int y = S(138);
@@ -3858,10 +3864,10 @@ void PaintAgents(HDC dc, int width, int height) {
         RECT card{pad, y + S(8), pad + S(380), y + S(8) + S(76)};
         theme::FillRound(dc, card, S(12), RGB(0x1C, 0x1C, 0x1E));
         DrawNotchLabel(dc, L"No agent connected yet", RECT{card.left + S(16), card.top + S(10), card.right - S(16), card.top + S(34)},
-                       theme::Font().bodyBold, g_notch.cText, 0);
+                       g_notch.calmBodyBold, g_notch.cText, 0);
         DrawTextLines(dc, L"Follow the three steps and your agent gets a buddy here that tells you what it's doing.",
                       RECT{card.left + S(16), card.top + S(36), card.right - S(16), card.bottom - S(8)},
-                      theme::Font().meta, g_notch.cSecondary, S(17));
+                      g_notch.calmMeta, g_notch.cSecondary, S(17));
         Btn(dc, RECT{width - pad - S(150), bottom - S(38), width - pad, bottom - S(8)},
             L"Copy prompt", A_CopyAgentPrompt, 0, 3);
         return;
@@ -3887,13 +3893,13 @@ void PaintAgents(HDC dc, int width, int height) {
         theme::FillEllipse(dc, RECT{row.left + S(10), row.top + S(12) - dotR, row.left + S(10) + dotR * 2, row.top + S(12) + dotR},
                            chipColor);
         DrawNotchLabel(dc, a.agent, RECT{row.left + S(22), row.top + S(2), row.left + S(240), row.top + S(26)},
-                       theme::Font().bodyBold, g_notch.cText, 0);
+                       g_notch.calmBodyBold, g_notch.cText, 0);
         std::wstring main = !a.title.empty() ? a.title : a.message;
         DrawNotchLabel(dc, main, RECT{row.left + S(22), row.top + S(26), row.right - S(120), row.bottom - S(2)},
-                       theme::Font().meta, g_notch.cSecondary, 0);
+                       g_notch.calmMeta, g_notch.cSecondary, 0);
         RECT chip{row.right - S(112), row.top + S(6), row.right - S(12), row.top + S(28)};
         theme::FillRound(dc, chip, S(11), RGB(0x1C, 0x1C, 0x1E));
-        DrawNotchLabel(dc, a.status, chip, theme::Font().metaBold, chipColor, 1);
+        DrawNotchLabel(dc, a.status, chip, g_notch.calmMetaBold, chipColor, 1);
         RegAction(row, A_AgentOpen, i);
     }
 }
@@ -3910,13 +3916,13 @@ void PaintTranslate(HDC dc, int width, int height) {
     theme::StrokeRound(dc, input, S(12), g_notch.cHairline);
     std::wstring shown = g_notch.transInput.empty() ? L"Tap here and type text in English…" : g_notch.transInput;
     DrawTextLines(dc, shown, RECT{input.left + S(14), input.top + S(8), input.right - S(14), input.bottom - S(8)},
-                  theme::Font().body, g_notch.transInput.empty() ? g_notch.cMuted : g_notch.cText, S(18));
+                  g_notch.calmBody, g_notch.transInput.empty() ? g_notch.cMuted : g_notch.cText, S(18));
     RegAction(input, A_TransInput, 0);
     RECT output{pad, S(166), width - pad, S(166) + S(104)};
     theme::FillRound(dc, output, S(12), RGB(0x12, 0x12, 0x12));
     theme::StrokeRound(dc, output, S(12), g_notch.cHairline);
     DrawNotchLabel(dc, kTransTargetNames[idx], RECT{output.left + S(14), output.top + S(8), output.left + S(220), output.top + S(30)},
-                   theme::Font().meta, g_notch.cMuted, 0);
+                   g_notch.calmMeta, g_notch.cMuted, 0);
     if (!g_notch.transOutput.empty() && !g_notch.transLoading) {
         Btn(dc, RECT{output.right - S(96), output.top + S(6), output.right - S(14), output.top + S(30)},
             L"Copy", A_TransCopy, 0, 1);
@@ -3924,10 +3930,10 @@ void PaintTranslate(HDC dc, int width, int height) {
     if (!g_notch.transOutput.empty()) {
         DrawTextLines(dc, g_notch.transLoading ? L"Translating…" : g_notch.transOutput,
                       RECT{output.left + S(14), output.top + S(34), output.right - S(14), output.bottom - S(10)},
-                      theme::Font().body, g_notch.cText, S(18));
+                      g_notch.calmBody, g_notch.cText, S(18));
     }
     DrawNotchLabel(dc, L"Free via MyMemory · tap the language to cycle",
-                   RECT{pad, S(278), width - pad, S(296)}, theme::Font().meta, g_notch.cMuted, 0);
+                   RECT{pad, S(278), width - pad, S(296)}, g_notch.calmMeta, g_notch.cMuted, 0);
 }
 
 void PaintCamera(HDC dc, int width, int height) {
@@ -3970,16 +3976,16 @@ void PaintCamera(HDC dc, int width, int height) {
         delete frame;
     } else if (g_notch.camRunning) {
         DrawNotchLabel(dc, L"Starting camera…", RECT{box.left, box.top, box.right, box.bottom},
-                       theme::Font().body, g_notch.cSecondary, 1);
+                       g_notch.calmBody, g_notch.cSecondary, 1);
     } else if (!g_notch.camError.empty()) {
         DrawNotchLabel(dc, g_notch.camError, RECT{box.left + S(16), box.top, box.right - S(16), box.bottom},
-                       theme::Font().body, RGB(0xF0, 0x4C, 0x4C), 1);
+                       g_notch.calmBody, RGB(0xF0, 0x4C, 0x4C), 1);
     } else {
         DrawNotchLabel(dc, L"Camera", RECT{box.left, box.top + S(30), box.right, box.top + S(90)},
                        SerifFont(), g_notch.cMuted, 1);
         DrawNotchLabel(dc, L"Preview only runs while this screen is open. Capture saves a PNG locally.",
                        RECT{box.left + S(16), box.top + S(100), box.right - S(16), box.bottom - S(20)},
-                       theme::Font().meta, g_notch.cMuted, 1);
+                       g_notch.calmMeta, g_notch.cMuted, 1);
     }
 }
 
@@ -4005,9 +4011,9 @@ void PaintShortcuts(HDC dc, int width, int height) {
     for (auto& r : rows) {
         if (y + S(28) > height - S(30)) break;
         DrawNotchLabel(dc, r.keys, RECT{pad, y, pad + S(210), y + S(26)},
-                       theme::Font().monoBold, g_notch.cText, 0);
+                       g_notch.calmMetaBold, g_notch.cText, 0);
         DrawNotchLabel(dc, r.what, RECT{pad + S(230), y, width - pad, y + S(26)},
-                       theme::Font().body, g_notch.cSecondary, 0);
+                       g_notch.calmBody, g_notch.cSecondary, 0);
         theme::FillSolid(dc, RECT{pad, y + S(27), width - pad, y + S(28)}, g_notch.cHairline);
         y += S(28) + S(3);
     }
@@ -4021,11 +4027,11 @@ void PaintSettings(HDC dc, int width, int height) {
     auto row = [&](const wchar_t* label, const std::wstring& value, int kind, int param) {
         RECT r{pad, y, width - pad, y + S(26)};
         DrawNotchLabel(dc, label, RECT{r.left + S(6), r.top, r.left + S(320), r.bottom},
-                       theme::Font().body, g_notch.cText, 0);
+                       g_notch.calmBody, g_notch.cText, 0);
         RECT pill{r.right - S(176), r.top + S(1), r.right, r.bottom - S(1)};
         theme::FillRound(dc, pill, S(12), RGB(0x1C, 0x1C, 0x1E));
         theme::StrokeRound(dc, pill, S(12), g_notch.cHairline);
-        DrawNotchLabel(dc, value, pill, theme::Font().body, g_notch.cSecondary, 1);
+        DrawNotchLabel(dc, value, pill, g_notch.calmBody, g_notch.cSecondary, 1);
         RegAction(pill, kind, param);
         theme::FillSolid(dc, RECT{pad, y + S(27), width - pad, y + S(28)}, g_notch.cHairline);
         y += S(26) + S(2);
@@ -5570,10 +5576,15 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         g_notch.hwnd = hwnd;
         LoadNotchData();
         ApplyPalette();
-        g_notch.bigTime = MakeLocalFont(hwnd, L"Segoe UI", 24, FW_SEMIBOLD);
-        g_notch.serif = MakeLocalFont(hwnd, L"Georgia", 13, FW_NORMAL);
-        g_notch.serifBig = MakeLocalFont(hwnd, L"Georgia", 24, FW_NORMAL);
-        g_notch.serifSmall = MakeLocalFont(hwnd, L"Georgia", 10, FW_NORMAL);
+        g_notch.bigTime = MakeLocalFont(hwnd, L"Calibri", 24, FW_SEMIBOLD);
+        g_notch.serif = MakeLocalFont(hwnd, L"Calibri", 15, FW_NORMAL);
+        g_notch.serifBig = MakeLocalFont(hwnd, L"Calibri", 26, FW_NORMAL);
+        g_notch.serifSmall = MakeLocalFont(hwnd, L"Calibri", 11, FW_NORMAL);
+        g_notch.calmBody = MakeLocalFont(hwnd, L"Calibri", 11, FW_NORMAL);
+        g_notch.calmBodyBold = MakeLocalFont(hwnd, L"Calibri", 11, FW_SEMIBOLD);
+        g_notch.calmMeta = MakeLocalFont(hwnd, L"Calibri", 10, FW_NORMAL);
+        g_notch.calmMetaBold = MakeLocalFont(hwnd, L"Calibri", 10, FW_SEMIBOLD);
+        g_notch.calmWord = MakeLocalFont(hwnd, L"Calibri", 12, FW_SEMIBOLD);
         SizeWH size = CollapsedSize();
         g_notch.curW = size.w;
         g_notch.curH = size.h;
@@ -6067,6 +6078,11 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             DeleteObject(g_notch.serifSmall);
             g_notch.serifSmall = nullptr;
         }
+        if (g_notch.calmBody) { DeleteObject(g_notch.calmBody); g_notch.calmBody = nullptr; }
+        if (g_notch.calmBodyBold) { DeleteObject(g_notch.calmBodyBold); g_notch.calmBodyBold = nullptr; }
+        if (g_notch.calmMeta) { DeleteObject(g_notch.calmMeta); g_notch.calmMeta = nullptr; }
+        if (g_notch.calmMetaBold) { DeleteObject(g_notch.calmMetaBold); g_notch.calmMetaBold = nullptr; }
+        if (g_notch.calmWord) { DeleteObject(g_notch.calmWord); g_notch.calmWord = nullptr; }
         if (g_notch.dibDC) {
             if (g_notch.dibOld) SelectObject(g_notch.dibDC, g_notch.dibOld);
             DeleteDC(g_notch.dibDC);
