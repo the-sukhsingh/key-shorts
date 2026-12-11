@@ -448,6 +448,7 @@ struct Notch {
     bool inside = false;
     POINT lastCursor{};
     ULONGLONG pinnedOutsideSince = 0;
+    ULONGLONG lastInsideTick = 0;
     bool pinned = false;
     bool restCompact = false; // resting state: expanded by default, compact toggled by click
     bool expanded = false; // animation target
@@ -3914,6 +3915,9 @@ void PaintScreenById(HDC dc, int width, int height, int scr) {
 void SwitchScreen(int to) {
     if (to < 0 || to >= kScreenCount) to = SCR_HOME;
     if (to == g_notch.screen && !g_notch.transitioning) return;
+    // Entering Home from another screen always lands on the narrow song
+    // view (the wide all-menus view is only via the menu cluster tab).
+    if (to == SCR_HOME && g_notch.screen != SCR_HOME) g_notch.homeView = 0;
     if (g_notch.transitioning || g_notch.settings.perf >= 2) {
         g_notch.screen = to;
         g_notch.transitioning = false;
@@ -4713,6 +4717,7 @@ void OnAnimTick() {
             g_notch.leaveTick = now;
             if (g_notch.hoverHit != Hit::None) g_notch.hoverHit = Hit::None;
         }
+        if (nearNow) g_notch.lastInsideTick = now;
         g_notch.lastCursor = cursor;
 
         RECT monitor = MonitorRect();
@@ -4765,6 +4770,16 @@ void OnAnimTick() {
         }
     } else {
         g_notch.pinnedOutsideSince = 0;
+    }
+
+    // Watchdog: never stay expanded in compact-rest once the cursor has
+    // been gone a while, even if a leave transition was missed.
+    if (g_notch.expanded && g_notch.restCompact && !g_notch.pinned && !g_notch.inside &&
+        !g_notch.dragging && !g_notch.scrubbing && !g_notch.menuOpen && !g_inputHwnd &&
+        !g_notch.animating && g_notch.lastInsideTick &&
+        now >= g_notch.lastInsideTick + 2500) {
+        g_notch.peekUntil = 0;
+        Collapse();
     }
 
     // Safety: if a mouse-up was missed (alt-tab, capture loss), don't let
@@ -5167,13 +5182,11 @@ HomeWidgetCfg* FindHomeWidget(int id) {
 void BodyToggle() {
     if (!g_notch.expanded) {
         Expand(true);
-    } else if (g_notch.pinned) {
-        g_notch.pinned = false;
-        if (g_notch.restCompact) Collapse();
-    } else if (g_notch.restCompact) {
-        g_notch.pinned = true;
     } else {
+        // One click always settles to compact-rest (no pin latch to undo).
         g_notch.restCompact = true;
+        g_notch.pinned = false;
+        g_notch.pinnedOutsideSince = 0;
         Collapse();
     }
 }
@@ -5191,8 +5204,8 @@ void HandleAction(int index) {
         if (g_notch.expanded && !g_notch.animating) RetargetToTarget();
         break;
     case A_NavMenu:
-        g_notch.homeView = 1;
         SwitchScreen(SCR_HOME);
+        g_notch.homeView = 1;
         if (g_notch.expanded && !g_notch.animating) RetargetToTarget();
         break;
     case A_HomePage:
@@ -6012,6 +6025,7 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_APP_NOTCHLAUNCH: {
         g_notch.userHidden = false;
         g_notch.fsHidden = false;
+        g_notch.homeView = 0;
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SwitchScreen(SCR_HOME);
         Expand(true);
