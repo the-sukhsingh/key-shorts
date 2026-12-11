@@ -3247,48 +3247,34 @@ void PaintClipboard(HDC dc, int width, int height) {
     // white pill with dark text (name + small count).
     struct FT { const wchar_t* name; int f; };
     static const FT kFilters[5] = {{L"All", 0}, {L"Pinned", 1}, {L"Text", 2}, {L"Images", 3}, {L"Files", 4}};
-    int counts[5] = {0, 0, 0, 0, 0};
-    for (auto& c : g_notch.clips) {
-        counts[0]++;
-        if (c.pinned) counts[1]++;
-        if (c.kind == 0) counts[2]++;
-        else if (c.kind == 1) counts[3]++;
-        else counts[4]++;
-    }
-    int segY = S(88), segH = S(28), segPad = S(10);
-    int nameWs[5], countWs[5], segWs[5], segTotal = 0;
+    // Equal-width segments with centered labels and no counts (the total
+    // already sits in the title chip) for a clean segmented-control look.
+    int segY = S(88), segH = S(28), segPad = S(12);
+    int nameW = 0;
     for (int i = 0; i < 5; ++i) {
-        // Measure every name bold so segment widths never shift on switch.
-        // MeasureText reports at logical scale; S() + slack converts to the
-        // physical size GDI+ draws at, so labels never ellipsis-truncate.
+        // Measure every name bold; MeasureText reports at logical scale,
+        // S() + slack converts to the physical size GDI+ draws at.
         SIZE nameSz = theme::MeasureText(dc, kFilters[i].name, g_notch.calmBodyBold);
-        SIZE countSz = theme::MeasureText(dc, std::to_wstring(counts[i]), g_notch.calmMeta);
-        nameWs[i] = S(nameSz.cx) + S(6);
-        countWs[i] = S(countSz.cx) + S(5);
-        segWs[i] = segPad * 2 + nameWs[i] + S(4) + countWs[i];
-        segTotal += segWs[i];
+        nameW = std::max(nameW, S(nameSz.cx) + S(6));
     }
+    int segW = nameW + segPad * 2;
+    int segTotal = segW * 5;
     theme::FillRound(dc, RECT{pad, segY, pad + segTotal, segY + segH}, segH / 2, g_notch.cRaised);
     int fx = pad;
     for (int i = 0; i < 5; ++i) {
         bool on = g_notch.clipFilter == kFilters[i].f;
-        RECT seg{fx, segY, fx + segWs[i], segY + segH};
+        RECT seg{fx, segY, fx + segW, segY + segH};
         RECT pill{seg.left + S(2), seg.top + S(2), seg.right - S(2), seg.bottom - S(2)};
         if (on) {
             theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, RGB(0xF5, 0xF5, 0xF7));
         } else if (ActionHot(A_ClipFilter, kFilters[i].f)) {
             theme::FillRound(dc, pill, (pill.bottom - pill.top) / 2, g_notch.cRaisedHover);
         }
-        DrawNotchLabel(dc, kFilters[i].name,
-                       RECT{fx + segPad, segY, fx + segPad + nameWs[i], segY + segH},
+        DrawNotchLabel(dc, kFilters[i].name, seg,
                        on ? g_notch.calmBodyBold : g_notch.calmBody,
-                       on ? RGB(0x14, 0x14, 0x16) : g_notch.cSecondary, 0);
-        DrawNotchLabel(dc, std::to_wstring(counts[i]),
-                       RECT{fx + segPad + nameWs[i] + S(4), segY,
-                            fx + segPad + nameWs[i] + S(4) + countWs[i], segY + segH},
-                       g_notch.calmMeta, on ? RGB(0x6A, 0x6A, 0x70) : g_notch.cMuted, 0);
+                       on ? RGB(0x14, 0x14, 0x16) : g_notch.cSecondary, 1);
         RegAction(seg, A_ClipFilter, kFilters[i].f);
-        fx += segWs[i];
+        fx += segW;
     }
     {
         // Labeled actions at the filter row's right end.
