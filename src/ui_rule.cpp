@@ -350,7 +350,7 @@ void PaintDialog(HWND dialog) {
     EndPaint(dialog, &ps);
 }
 
-void LayoutDialog(HWND dialog) {
+void LayoutDialog(HWND /*dialog*/) {
     auto place = [&](HWND edit, const RECT& rect) {
         MoveWindow(edit, rect.left + S(10), rect.top + S(6), (rect.right - rect.left) - S(20), S(20),
                    TRUE);

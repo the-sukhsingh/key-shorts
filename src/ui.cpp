@@ -2,6 +2,7 @@
 #include "config.h"
 #include "controls.h"
 #include "engine.h"
+#include "notch.h"
 #include "resource.h"
 #include "theme.h"
 #include "ui_rule.h"
@@ -25,6 +26,7 @@ HWND g_reload = nullptr;
 HWND g_cfgButton = nullptr;
 HWND g_master = nullptr;
 HWND g_startup = nullptr;
+HWND g_notch = nullptr;
 
 Config g_cfg;
 int g_invalid = 0;
@@ -168,6 +170,8 @@ ActionParts SplitAction(const Rule& rule) {
         return {L"Run", rule.target.empty() ? std::wstring(L"(not set)") : rule.target};
     case RT_SENDKEYS:
         return {L"Send", rule.target.empty() ? std::wstring(L"(not set)") : rule.target};
+    case RT_SPOTIFY:
+        return {L"Spotify", L"Play/pause, 2x next, 3x previous"};
     default:
         return {L"", L"(unknown)"};
     }
@@ -419,6 +423,9 @@ void ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, IDM_CONFIGFOLDER, L"Open config folder");
     AppendMenuW(menu, MF_STRING, IDM_CONFIG, L"Open config file");
     AppendMenuW(menu, MF_STRING, IDM_RELOAD, L"Reload config");
+    AppendMenuW(menu, MF_STRING, IDM_NOTCHCENTER, L"Center notch");
+    AppendMenuW(menu, MF_STRING, IDM_NOTCHLAUNCH, L"Open island (Alt+Space)");
+    AppendMenuW(menu, MF_STRING, IDM_NOTCHHIDE, L"Hide island (Ctrl+Alt+Shift+I)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit");
 
@@ -706,6 +713,7 @@ void OnCreate(HWND hwnd) {
                              hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LIST)),
                              g_instance, nullptr);
 
+
     RefreshList();
     UpdateControls();
     LayoutMain();
@@ -963,6 +971,15 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         case IDM_RELOAD:
             ReloadConfigFromDisk();
             return 0;
+        case IDM_NOTCHCENTER:
+            if (g_notch) SendMessageW(g_notch, WM_APP_NOTCHCENTER, 0, 0);
+            return 0;
+        case IDM_NOTCHLAUNCH:
+            if (g_notch) PostMessageW(g_notch, WM_APP_NOTCHLAUNCH, 0, 0);
+            return 0;
+        case IDM_NOTCHHIDE:
+            if (g_notch) PostMessageW(g_notch, WM_APP_NOTCHHIDE, 0, 0);
+            return 0;
         case IDM_EXIT:
             DestroyWindow(hwnd);
             return 0;
@@ -982,9 +999,31 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     }
 
+    case WM_HOTKEY: {
+        const int kHotkeyLaunch = 3101;
+        const int kHotkeyHide = 3102;
+        if (wParam == kHotkeyLaunch && g_notch) {
+            PostMessageW(g_notch, WM_APP_NOTCHLAUNCH, 0, 0);
+        } else if (wParam == kHotkeyHide && g_notch) {
+            PostMessageW(g_notch, WM_APP_NOTCHHIDE, 0, 0);
+        }
+        return 0;
+    }
+
     case WM_APP_SHOW:
         ShowMain();
         return 0;
+
+    case WM_APP_NOTCHMOVED: {
+        int permille = static_cast<int>(wParam);
+        if (permille < 0) permille = 0;
+        if (permille > 1000) permille = 1000;
+        if (g_cfg.notchPositionPermille != permille) {
+            g_cfg.notchPositionPermille = permille;
+            PersistConfig();
+        }
+        return 0;
+    }
 
     case WM_CLOSE:
         HideToTray();
@@ -1095,6 +1134,16 @@ int RunApp(HINSTANCE instance, int showCmd, bool startHidden) {
     AddTrayIcon();
     UpdateControls();
 
+    g_notch = CreateDesktopNotch(g_hwnd, instance, g_cfg.notchPositionPermille);
+
+    // Island hotkeys: Alt+Space opens the launcher, Ctrl+Alt+Shift+I hides it.
+    const int kHotkeyLaunch = 3101;
+    const int kHotkeyHide = 3102;
+    if (!RegisterHotKey(g_hwnd, kHotkeyLaunch, MOD_ALT, VK_SPACE)) {
+        RegisterHotKey(g_hwnd, kHotkeyLaunch, MOD_CONTROL | MOD_ALT, VK_SPACE);
+    }
+    RegisterHotKey(g_hwnd, kHotkeyHide, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'I');
+
     if (startHidden) {
         ShowWindow(g_hwnd, SW_HIDE);
     } else {
@@ -1114,6 +1163,11 @@ int RunApp(HINSTANCE instance, int showCmd, bool startHidden) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+
+    UnregisterHotKey(g_hwnd, 3101);
+    UnregisterHotKey(g_hwnd, 3102);
+    DestroyNotch(g_notch);
+    g_notch = nullptr;
 
     Engine::Instance().Stop();
     theme::Shutdown();
