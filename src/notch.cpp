@@ -289,11 +289,18 @@ struct MusicState {
     std::int64_t basePosTicks = 0; // 100-ns ticks from song start at baseTick
     std::int64_t durationTicks = 0;
     ULONGLONG baseTick = 0;
-    // Displayed playhead anchor: eased toward polled positions so the
-    // session's ~1s-quantized timeline updates don't make the knob jump.
+    // Displayed playhead anchor: alpha-beta filtered toward polled
+    // positions so the session's ~1s-quantized timeline updates don't make
+    // the knob jump. posStuck marks sessions whose reported position is
+    // frozen while playing (dispPos then free-runs at 1x).
     std::int64_t dispPosTicks = 0;
     std::int64_t dispDurationTicks = 0;
     ULONGLONG dispTick = 0;
+    double dispVelTicksPerMs = 0; // filtered playback velocity (10000 = 1x)
+    std::int64_t lastPolledPosTicks = -1;
+    int stuckPolls = 0;
+    int zeroPosPolls = 0;
+    bool posStuck = false;
     Gdiplus::Bitmap* art = nullptr;
     std::vector<BYTE> artBytes;
     bool hasTint = false;
@@ -1771,8 +1778,10 @@ std::int64_t MusicPositionTicks() {
     const MusicState& music = g_notch.music;
     if (music.dispDurationTicks) {
         std::int64_t pos = music.dispPosTicks;
-        if (music.playing && music.dispTick) {
-            pos += static_cast<std::int64_t>((GetTickCount64() - music.dispTick) * 10000);
+        if (music.dispTick && music.dispVelTicksPerMs > 0) {
+            pos += static_cast<std::int64_t>(
+                music.dispVelTicksPerMs *
+                static_cast<double>(GetTickCount64() - music.dispTick));
         }
         if (pos < 0) pos = 0;
         if (pos > music.dispDurationTicks) pos = music.dispDurationTicks;
@@ -5122,31 +5131,104 @@ winrt::fire_and_forget RefreshMusicAsync() {
         bool artChanged = next.artBytes != g_notch.music.artBytes && !next.artBytes.empty();
 
         {
-            // Ease the displayed anchor toward the polled position instead
-            // of snapping to it: SMTC positions arrive quantized (~1s), and
-            // snapping made the progress knob jump every poll. Snap only on
-            // track change / real seek (>1.5s disagreement).
+            // Playhead anchor. Healthy sessions report a ~1s-quantized
+            // position: an alpha-beta filter (position + velocity) tracks
+            // the ramp without lag or sawtooth snapping. But some sessions
+            // (Chromium SMTC timelines) report a FROZEN position while
+            // playing: easing/snapping toward it made the display count up
+            // ~2s then jump back forever. Detect 3 non-advancing polls and
+            // free-run at 1x from the last trusted anchor, re-syncing only
+            // on a discontinuous jump (seek / catch-up), pause, or track
+            // change.
             MusicState& music = g_notch.music;
             ULONGLONG nowTick = GetTickCount64();
-            std::int64_t predicted = music.dispPosTicks;
-            if (wasPlaying && music.dispTick) {
-                predicted += static_cast<std::int64_t>((nowTick - music.dispTick) * 10000);
-            }
-            if (music.dispDurationTicks > 0) {
-                if (predicted < 0) predicted = 0;
-                if (predicted > music.dispDurationTicks) predicted = music.dispDurationTicks;
+            std::int64_t dtMs = music.dispTick
+                                    ? static_cast<std::int64_t>(nowTick - music.dispTick)
+                                    : 1000;
+            if (dtMs < 0) dtMs = 0;
+            if (dtMs > 10000) dtMs = 10000;
+            std::int64_t predicted = music.dispPosTicks +
+                static_cast<std::int64_t>(music.dispVelTicksPerMs * static_cast<double>(dtMs));
+            if (predicted < 0) predicted = 0;
+            if (music.dispDurationTicks > 0 && predicted > music.dispDurationTicks) {
+                predicted = music.dispDurationTicks;
             }
             std::int64_t durationDiff = next.durationTicks - music.dispDurationTicks;
             bool snap = trackChanged || music.dispDurationTicks == 0 ||
                         durationDiff > 20000000 || durationDiff < -20000000;
-            std::int64_t diff = next.basePosTicks - predicted;
-            if (!snap && next.basePosTicks == 0 && predicted > 30000000) {
-                music.dispPosTicks = predicted; // unreliable zero mid-transition
-            } else if (snap || diff > 15000000 || diff < -15000000) {
+            std::int64_t polledDelta = music.lastPolledPosTicks >= 0
+                                           ? next.basePosTicks - music.lastPolledPosTicks
+                                           : 0;
+            if (snap) {
                 music.dispPosTicks = next.basePosTicks;
+                music.dispVelTicksPerMs = next.playing ? 10000.0 : 0.0;
+                music.posStuck = false;
+                music.stuckPolls = 0;
+                music.zeroPosPolls = 0;
+            } else if (music.posStuck) {
+                if (polledDelta > 20000000 || polledDelta < -20000000) {
+                    music.dispPosTicks = next.basePosTicks;
+                    music.dispVelTicksPerMs = next.playing ? 10000.0 : 0.0;
+                    music.posStuck = false;
+                    music.stuckPolls = 0;
+                    music.zeroPosPolls = 0;
+                } else if (next.playing) {
+                    music.dispPosTicks = predicted;
+                    music.dispVelTicksPerMs = 10000.0;
+                } else {
+                    // Paused while stuck: freeze at the extrapolated pause
+                    // point; the stale polled value must not drag it back.
+                    music.dispPosTicks = predicted;
+                    music.dispVelTicksPerMs = 0.0;
+                }
+            } else if (!next.playing) {
+                // Paused, healthy session: polled position is stable truth.
+                music.dispPosTicks = predicted + (next.basePosTicks - predicted) * 2 / 5;
+                music.dispVelTicksPerMs = 0.0;
+                music.stuckPolls = 0;
+                music.zeroPosPolls = 0;
             } else {
-                music.dispPosTicks = predicted + diff / 4;
+                bool resumed = music.dispVelTicksPerMs < 1000.0;
+                std::int64_t resid = next.basePosTicks - predicted;
+                if (next.basePosTicks == 0 && predicted > 30000000) {
+                    // Transient zero mid-transition vs seek-to-start:
+                    // accept only when it persists across consecutive polls.
+                    if (++music.zeroPosPolls >= 2) {
+                        music.dispPosTicks = 0;
+                        music.zeroPosPolls = 0;
+                    } else {
+                        music.dispPosTicks = predicted;
+                    }
+                } else if (resid > 40000000 || resid < -40000000) {
+                    music.dispPosTicks = next.basePosTicks; // seek
+                    music.zeroPosPolls = 0;
+                } else {
+                    music.zeroPosPolls = 0;
+                    music.dispPosTicks = predicted + resid * 2 / 5;
+                    if (dtMs > 0) {
+                        music.dispVelTicksPerMs +=
+                            (static_cast<double>(resid) / static_cast<double>(dtMs)) * 0.06;
+                    }
+                }
+                if (resumed) music.dispVelTicksPerMs = 10000.0;
+                if (music.dispVelTicksPerMs < 8000.0) music.dispVelTicksPerMs = 8000.0;
+                if (music.dispVelTicksPerMs > 12000.0) music.dispVelTicksPerMs = 12000.0;
+                // Stuck detection: polled position barely advancing while
+                // several predicted seconds passed.
+                if (music.lastPolledPosTicks >= 0 && polledDelta < dtMs * 2500) {
+                    if (++music.stuckPolls >= 3) {
+                        music.posStuck = true;
+                        music.dispVelTicksPerMs = 10000.0;
+                    }
+                } else {
+                    music.stuckPolls = 0;
+                }
             }
+            if (music.dispPosTicks < 0) music.dispPosTicks = 0;
+            if (next.durationTicks > 0 && music.dispPosTicks > next.durationTicks) {
+                music.dispPosTicks = next.durationTicks;
+            }
+            music.lastPolledPosTicks = next.basePosTicks;
             music.dispTick = nowTick;
             music.dispDurationTicks = next.durationTicks;
         }
@@ -5188,6 +5270,11 @@ winrt::fire_and_forget RefreshMusicAsync() {
             g_notch.music.dispPosTicks = 0;
             g_notch.music.dispDurationTicks = 0;
             g_notch.music.dispTick = 0;
+            g_notch.music.dispVelTicksPerMs = 0;
+            g_notch.music.lastPolledPosTicks = -1;
+            g_notch.music.stuckPolls = 0;
+            g_notch.music.zeroPosPolls = 0;
+            g_notch.music.posStuck = false;
         }
 
         if (g_notch.hwnd) {
@@ -6452,6 +6539,11 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                     g_notch.music.dispPosTicks = target;
                     g_notch.music.dispDurationTicks = dur;
                     g_notch.music.dispTick = GetTickCount64();
+                    g_notch.music.dispVelTicksPerMs = g_notch.music.playing ? 10000.0 : 0.0;
+                    g_notch.music.lastPolledPosTicks = target;
+                    g_notch.music.stuckPolls = 0;
+                    g_notch.music.zeroPosPolls = 0;
+                    g_notch.music.posStuck = false;
                     SendSeek(target);
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
