@@ -83,7 +83,7 @@ constexpr wchar_t kInputClass[] = L"KeyShortsNotchInput";
 // Expanded panel, logical (96-DPI) units.
 constexpr int kPanelW = 680;
 constexpr int kPanelH = 372; // max surface height; per-screen heights vary
-constexpr int kCollapsedH = 28;
+constexpr int kCollapsedH = 34; // compact pill height: room for 24px artwork + type
 
 constexpr COLORREF kPill = RGB(0x05, 0x06, 0x0A);
 constexpr COLORREF kPillLight = RGB(0xF4, 0xF6, 0xFA);
@@ -1965,20 +1965,30 @@ SizeWH CollapsedSize() {
         return size.cx;
     };
     // Size from the underlying info, never the toast: "Copied" appearing
-    // must not resize (jitter) the collapsed pill.
+    // must not resize (jitter) the collapsed pill. Measured with the exact
+    // font DrawCollapsed draws each kind in (idle kind 9 uses the serif,
+    // which used to be measured in calmMeta and then ellipsized on screen).
     CompactInfo info = GetCompactInfo(true);
-    int width = S(28);
+    HFONT textFont = g_notch.calmMetaBold;
+    if (!info.eq && info.kind != 4) {
+        textFont = (info.kind == 9 && g_notch.serif) ? g_notch.serif : g_notch.calmMeta;
+    }
+    int textW = measure(info.text, textFont);
+    // Layout must mirror DrawCollapsed exactly: 16 side pads, 24 artwork +
+    // 12 gap (music), 12 gap before the EQ; dot slot is 16 wide. +6 slack
+    // absorbs GDI vs GDI+ measurement differences so titles don't ellipsize
+    // a hair before the cap.
+    int width;
     if (info.eq) {
-        width += S(20) + S(10) + EqWidth() + S(12);
-        width += std::min(static_cast<int>(measure(info.text, g_notch.calmMeta)), S(170)) + S(8);
+        width = S(16) + S(24) + S(12) + std::min(textW, S(215)) + S(6) + S(12) + EqWidth() + S(16);
     } else if (info.dot) {
-        width += S(16) + measure(info.text, info.kind == 4 ? g_notch.calmMetaBold : g_notch.calmMeta);
+        width = S(16) + S(16) + textW + S(6) + S(16);
     } else {
-        width += measure(info.text, g_notch.calmMeta) + S(8);
+        width = S(16) + textW + S(6) + S(16);
     }
     ReleaseDC(g_notch.hwnd, dc);
-    int minW = S(118);
-    int maxW = S(380);
+    int minW = S(132);
+    int maxW = S(445);
     if (width < minW) width = minW;
     if (width > maxW) width = maxW;
     return {static_cast<double>(width), static_cast<double>(S(kCollapsedH))};
@@ -2336,22 +2346,23 @@ void DrawArt(HDC dc, const RECT& rect);
 
 void DrawCollapsed(HDC dc, int width, int height) {
     int cy = height / 2;
-    int x = S(14);
+    int x = S(16);
     CompactInfo info = GetCompactInfo();
     if (info.eq) {
-        RECT thumb{x, cy - S(10), x + S(20), cy + S(10)};
+        int art = S(24);
+        RECT thumb{x, cy - art / 2, x + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
-        x += S(20) + S(10);
-        int eqX = width - S(14) - EqWidth();
+        x += art + S(12);
+        int eqX = width - S(16) - EqWidth();
         DrawEqGlow(dc, eqX, cy, true);
         DrawEqBars(dc, eqX, cy, true);
-        DrawNotchLabel(dc, info.text, RECT{x, 0, eqX - S(10), height},
-                       g_notch.calmMeta, g_notch.cText, 0);
+        DrawNotchLabel(dc, info.text, RECT{x, 0, eqX - S(12), height},
+                       g_notch.calmMetaBold, g_notch.cText, 0);
         return;
     }
     if (info.tick) {
         // Badge tick: filled green circle with a white check drawn inside.
-        int r = S(9);
+        int r = S(10);
         int bcx = x + r;
         theme::FillEllipse(dc, RECT{bcx - r, cy - r, bcx + r, cy + r}, info.dotColor);
         Gdiplus::Graphics g(dc);
@@ -2363,10 +2374,10 @@ void DrawCollapsed(HDC dc, int width, int height) {
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         Gdiplus::PointF p1(static_cast<Gdiplus::REAL>(bcx - S(4)), static_cast<Gdiplus::REAL>(cy + S(1)));
         Gdiplus::PointF p2(static_cast<Gdiplus::REAL>(bcx - S(1)), static_cast<Gdiplus::REAL>(cy + S(4)));
-        Gdiplus::PointF p3(static_cast<Gdiplus::REAL>(bcx + S(5)), static_cast<Gdiplus::REAL>(cy - S(3)));
+        Gdiplus::PointF p3(static_cast<Gdiplus::REAL>(bcx + S(5)), static_cast<Gdiplus::REAL>(cy - S(4)));
         g.DrawLine(&pen, p1, p2);
         g.DrawLine(&pen, p2, p3);
-        x += S(22);
+        x += S(20) + S(10);
     } else if (info.dot) {
         int dotR = S(3);
         theme::FillEllipse(dc, RECT{x, cy - dotR, x + dotR * 2, cy + dotR}, info.dotColor);
@@ -2378,7 +2389,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
                          ? info.dotColor
                          : g_notch.cText;
     if (info.kind == 9) color = g_notch.cSecondary;
-    DrawNotchLabel(dc, info.text, RECT{x, 0, width - S(14), height}, font, color, 0);
+    DrawNotchLabel(dc, info.text, RECT{x, 0, width - S(16), height}, font, color, 0);
 }
 
 
@@ -2625,9 +2636,13 @@ struct RoundedClipGuard {
 };
 
 void DrawArt(HDC dc, const RECT& rect) {
+    // Corner radius scales with the thumb (full-size art keeps 12; the
+    // 24px compact thumb gets a squircle instead of a near-circle).
+    int artSide = std::min(rect.right - rect.left, rect.bottom - rect.top);
+    int artRad = std::max(1, std::min(S(12), artSide * 3 / 10));
     if (g_notch.music.art) {
         {
-        RoundedClipGuard guard(dc, rect, S(12));
+        RoundedClipGuard guard(dc, rect, artRad);
         Gdiplus::Graphics& g = guard.g;
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         UINT aw = g_notch.music.art->GetWidth();
@@ -2640,10 +2655,10 @@ void DrawArt(HDC dc, const RECT& rect) {
             g.DrawImage(g_notch.music.art, dest, sx, sy, side, side, Gdiplus::UnitPixel);
         }
         } // RoundedClipGuard restores the DC clip here
-        theme::StrokeRound(dc, rect, S(12), g_notch.cHairline);
+        theme::StrokeRound(dc, rect, artRad, g_notch.cHairline);
         return;
     }
-    theme::FillRound(dc, rect, S(12), g_notch.cRaised);
+    theme::FillRound(dc, rect, artRad, g_notch.cRaised);
     if (g_notch.music.playing) {
         DrawEqBars(dc, rect.left + (rect.right - rect.left) / 2 - EqWidth() / 2,
                    (rect.top + rect.bottom) / 2, true);
