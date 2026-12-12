@@ -6350,6 +6350,13 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             int dy = cursor.y - g_notch.dragStartCursor.y;
             if (!g_notch.dragging && (dx * dx + dy * dy) > S(6) * S(6)) {
                 g_notch.dragging = true;
+                // Drag in compact: shrink to the pill so the expanded panel
+                // doesn't cover the screen while repositioning. After the
+                // drop, hover-peek re-expands if the cursor lingers.
+                if (g_notch.expanded) {
+                    g_notch.restCompact = true;
+                    Collapse();
+                }
             }
             if (g_notch.dragging) {
                 RECT monitor = MonitorRect();
