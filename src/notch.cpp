@@ -433,7 +433,7 @@ struct Notch {
     int pressAction = -1;
     RECT tabRects[kScreenCount]{};
 
-    int screen = SCR_MUSIC;
+    int screen = SCR_HOME; // startup screen: narrow song home (not wide music)
     int transFrom = 0;
     ULONGLONG transStart = 0;
     bool transitioning = false;
@@ -457,7 +457,7 @@ struct Notch {
     ULONGLONG pinnedOutsideSince = 0;
     ULONGLONG lastInsideTick = 0;
     bool pinned = false;
-    bool restCompact = false; // resting state: expanded by default, compact toggled by click
+    bool restCompact = true; // resting state: compact pill from startup (hover peeks, click pins)
     bool expanded = false; // animation target
     ULONGLONG dwellTick = 0;
     ULONGLONG leaveTick = 0;
@@ -6656,7 +6656,16 @@ HWND CreateDesktopNotch(HWND mainWindow, HINSTANCE instance, int initialPermille
     g_notch.appWindow = mainWindow;
     int permille = std::max(0, std::min(1000, initialPermille));
     g_notch.posFrac = static_cast<double>(permille) / 1000.0;
-    g_notch.expanded = true; // resting state is expanded
+    // Startup state: collapsed compact pill resting on the narrow song
+    // Home. Starting expanded on the wide Music screen left the island
+    // stuck open (restCompact was off) until Home was clicked by hand.
+    g_notch.screen = SCR_HOME;
+    g_notch.homeView = 0;
+    g_notch.expanded = false;
+    g_notch.restCompact = true;
+    g_notch.pinned = false;
+    g_notch.pinnedOutsideSince = 0;
+    g_notch.peekUntil = 0;
     HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                                 kNotchClass, L"",
                                 WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, instance, nullptr);
