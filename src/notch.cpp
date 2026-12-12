@@ -1983,13 +1983,15 @@ SizeWH CollapsedSize() {
         textFont = (info.kind == 9 && g_notch.serif) ? g_notch.serif : g_notch.calmMeta;
     }
     int textW = measure(info.text, textFont);
-    // Layout must mirror DrawCollapsed exactly: 16 side pads, 24 artwork +
-    // 12 gap (music), 12 gap before the EQ; dot slot is 16 wide. +6 slack
-    // absorbs GDI vs GDI+ measurement differences so titles don't ellipsize
-    // a hair before the cap.
+    // Layout must mirror DrawCollapsed exactly: artwork sits concentrically
+    // in the pill's rounded left end (pad = (pillH - art) / 2, 5 at current
+    // sizes) + 12 gap, 12 gap before the EQ, 16 right pad; dot slot is 16
+    // wide. +6 slack absorbs GDI vs GDI+ measurement differences so titles
+    // don't ellipsize a hair before the cap.
     int width;
     if (info.eq) {
-        width = S(16) + S(24) + S(12) + std::min(textW, S(215)) + S(6) + S(12) + EqWidth() + S(16);
+        int artPad = (S(kCollapsedH) - S(24)) / 2;
+        width = artPad + S(24) + S(12) + std::min(textW, S(215)) + S(6) + S(12) + EqWidth() + S(16);
     } else if (info.dot) {
         width = S(16) + S(16) + textW + S(6) + S(16);
     } else {
@@ -2361,9 +2363,15 @@ void DrawCollapsed(HDC dc, int width, int height) {
     CompactInfo info = GetCompactInfo();
     if (info.eq) {
         int art = S(24);
-        RECT thumb{x, cy - art / 2, x + art, cy - art / 2 + art};
+        // Concentric with the pill's rounded left end (end-cap radius
+        // height/2, center at (height/2, cy)): the artwork's circle then
+        // follows the pill's roundness with a uniform inset all around
+        // (5 logical at current sizes, same as its top/bottom margin)
+        // instead of sitting 16px in with uneven gaps along the curve.
+        int artX = std::max(0, (height - art) / 2);
+        RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
-        x += art + S(12);
+        x = artX + art + S(12);
         int eqX = width - S(16) - EqWidth();
         DrawEqGlow(dc, eqX, cy, true);
         DrawEqBars(dc, eqX, cy, true);
