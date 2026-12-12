@@ -2595,12 +2595,40 @@ COLORREF ScaleColor(COLORREF color, double factor) {
     return RGB(channel(GetRValue(color)), channel(GetGValue(color)), channel(GetBValue(color)));
 }
 
+// Antialiased rounded-rect clip for images/cards. Replaces the old
+// CreateRoundRectRgn clips: GDI regions have binary edges, so artwork and
+// card corners stair-stepped visibly. Draw through `guard.g` while the
+// guard is alive; the DC state (incl. the panel clip) is restored after.
+struct RoundedClipGuard {
+    HDC dc;
+    int saved;
+    Gdiplus::Graphics g;
+    RoundedClipGuard(HDC dc_, const RECT& r, int radius) : dc(dc_), saved(SaveDC(dc_)), g(dc_) {
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        int w = r.right - r.left, h = r.bottom - r.top;
+        int d = std::min(radius * 2, std::min(w, h));
+        Gdiplus::GraphicsPath path;
+        if (d <= 0) {
+            path.AddRectangle(Gdiplus::Rect(r.left, r.top, w, h));
+        } else {
+            path.AddArc(r.left, r.top, d, d, 180, 90);
+            path.AddArc(r.right - d, r.top, d, d, 270, 90);
+            path.AddArc(r.right - d, r.bottom - d, d, d, 0, 90);
+            path.AddArc(r.left, r.bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+        }
+        g.SetClip(&path);
+    }
+    ~RoundedClipGuard() { RestoreDC(dc, saved); }
+    RoundedClipGuard(const RoundedClipGuard&) = delete;
+    RoundedClipGuard& operator=(const RoundedClipGuard&) = delete;
+};
+
 void DrawArt(HDC dc, const RECT& rect) {
     if (g_notch.music.art) {
-        int saved = SaveDC(dc);
-        HRGN clip = CreateRoundRectRgn(rect.left, rect.top, rect.right + 1, rect.bottom + 1, S(24), S(24));
-        SelectClipRgn(dc, clip);
-        Gdiplus::Graphics g(dc);
+        {
+        RoundedClipGuard guard(dc, rect, S(12));
+        Gdiplus::Graphics& g = guard.g;
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         UINT aw = g_notch.music.art->GetWidth();
         UINT ah = g_notch.music.art->GetHeight();
@@ -2611,8 +2639,7 @@ void DrawArt(HDC dc, const RECT& rect) {
             Gdiplus::Rect dest(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
             g.DrawImage(g_notch.music.art, dest, sx, sy, side, side, Gdiplus::UnitPixel);
         }
-        RestoreDC(dc, saved);
-        DeleteObject(clip);
+        } // RoundedClipGuard restores the DC clip here
         theme::StrokeRound(dc, rect, S(12), g_notch.cHairline);
         return;
     }
@@ -2694,12 +2721,9 @@ void DrawDotMatrix(HDC dc, const std::wstring& text, int cx, int y, int pitch, C
 
 // Scenic gradient card: vertical gradient, grip pill, optional grass strip.
 void ScenicCard(HDC dc, const RECT& r, COLORREF top, COLORREF bottom, bool grass) {
-    int saved = SaveDC(dc);
-    HRGN clip = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, S(32), S(32));
-    SelectClipRgn(dc, clip);
+    RoundedClipGuard guard(dc, r, S(16));
     {
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::Graphics& g = guard.g;
         Gdiplus::LinearGradientBrush brush(Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(r.top)),
                                            Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(r.bottom)),
                                            ToGdiColor(top), ToGdiColor(bottom));
@@ -2716,9 +2740,7 @@ void ScenicCard(HDC dc, const RECT& r, COLORREF top, COLORREF bottom, bool grass
             theme::FillRound(dc, RECT{x, gy - hgt + S(6), x + S(6), r.bottom}, S(3), gc);
         }
     }
-    RestoreDC(dc, saved);
-    DeleteObject(clip);
-    // grip pill
+    // grip pill (well inside the card, still under the guard's clip)
     int gw = S(26);
     RECT grip{(r.left + r.right) / 2 - gw / 2, r.top + S(5), (r.left + r.right) / 2 + gw / 2, r.top + S(10)};
     theme::FillRound(dc, grip, S(3), RGB(0xE8, 0xEE, 0xF2));
@@ -3076,11 +3098,8 @@ void PaintHome(HDC dc, int width, int height) {
                       pad + col * (tileW + gap) + tileW, top + row * (tileH + gap) + tileH};
             int scenicH = tileH - S(27);
             {
-                int saved = SaveDC(dc);
-                HRGN clip = CreateRoundRectRgn(tile.left, tile.top, tile.right + 1, tile.bottom + 1, S(24), S(24));
-                SelectClipRgn(dc, clip);
-                Gdiplus::Graphics g(dc);
-                g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                RoundedClipGuard guard(dc, tile, S(12));
+                Gdiplus::Graphics& g = guard.g;
                 Gdiplus::LinearGradientBrush brush(
                     Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(tile.top)),
                     Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(tile.top + scenicH)),
@@ -3088,8 +3107,6 @@ void PaintHome(HDC dc, int width, int height) {
                 g.FillRectangle(&brush, Gdiplus::Rect(tile.left, tile.top, tile.right - tile.left, scenicH));
                 Gdiplus::SolidBrush foot(ToGdiColor(RGB(0x14, 0x14, 0x14)));
                 g.FillRectangle(&foot, Gdiplus::Rect(tile.left, tile.top + scenicH, tile.right - tile.left, tileH));
-                RestoreDC(dc, saved);
-                DeleteObject(clip);
             }
             DrawNotchLabel(dc, ScreenMonogram(kTiles[i].screen),
                            RECT{tile.left, tile.top + S(2), tile.right, tile.top + scenicH - S(4)},
@@ -3676,10 +3693,8 @@ void PaintClipboard(HDC dc, int width, int height) {
         return nullptr;
     };
     auto drawCover = [&](Gdiplus::Bitmap* bmp, const RECT& rc, int rad) {
-        int saved = SaveDC(dc);
-        HRGN clip2 = CreateRoundRectRgn(rc.left, rc.top, rc.right + 1, rc.bottom + 1, rad * 2, rad * 2);
-        SelectClipRgn(dc, clip2);
-        Gdiplus::Graphics g(dc);
+        RoundedClipGuard guard(dc, rc, rad);
+        Gdiplus::Graphics& g = guard.g;
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         UINT bw = bmp->GetWidth(), bh = bmp->GetHeight();
         if (bw && bh) {
@@ -3688,8 +3703,6 @@ void PaintClipboard(HDC dc, int width, int height) {
             int dw = static_cast<int>(bw * scale), dh = static_cast<int>(bh * scale);
             g.DrawImage(bmp, Gdiplus::Rect(rc.left - (dw - pw) / 2, rc.top - (dh - ph) / 2, dw, dh));
         }
-        RestoreDC(dc, saved);
-        DeleteObject(clip2);
     };
     auto drawDocIcon = [&](const RECT& rc) {
         int w = S(24), hgt = S(32), fold = S(8);
@@ -4300,10 +4313,8 @@ void PaintCamera(HDC dc, int width, int height) {
         if (!g_camSharedError.empty()) g_notch.camError = g_camSharedError;
     }
     if (frame) {
-        int saved = SaveDC(dc);
-        HRGN clip = CreateRoundRectRgn(box.left, box.top, box.right + 1, box.bottom + 1, S(28), S(28));
-        SelectClipRgn(dc, clip);
-        Gdiplus::Graphics g(dc);
+        RoundedClipGuard guard(dc, box, S(14));
+        Gdiplus::Graphics& g = guard.g;
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         UINT fw = frame->GetWidth(), fh = frame->GetHeight();
         if (fw && fh) {
@@ -4314,8 +4325,6 @@ void PaintCamera(HDC dc, int width, int height) {
             int dy = box.top + ((box.bottom - box.top) - dh) / 2;
             g.DrawImage(frame, Gdiplus::Rect(dx, dy, dw, dh));
         }
-        RestoreDC(dc, saved);
-        DeleteObject(clip);
         delete frame;
     } else if (g_notch.camRunning) {
         DrawNotchLabel(dc, L"Starting camera…", RECT{box.left, box.top, box.right, box.bottom},
@@ -4779,29 +4788,38 @@ void PresentFrame(int w, int h) {
                     o[3] = 255;
                 }
             }
-            int clusterRad = (glassCluster.bottom - glassCluster.top) / 2;
-            auto inRound = [](int px, int py, const RECT& rc, int rad) {
-                if (px < rc.left || px >= rc.right || py < rc.top || py >= rc.bottom) return false;
-                int cxL = rc.left + rad, cxR = rc.right - rad;
-                int cyT = rc.top + rad, cyB = rc.bottom - rad;
-                int ccx = px < cxL ? cxL : (px >= cxR ? cxR : px);
-                int ccy = py < cyT ? cyT : (py >= cyB ? cyB : py);
-                int dx = px - ccx, dy = py - ccy;
-                return dx * dx + dy * dy <= rad * rad;
+            // Antialiased capsule coverage (signed distance to the pill
+            // edge) instead of a hard in/out circle test: the hard mask
+            // stair-stepped the frosted pill's outline at the curved ends.
+            double capRad = (glassCluster.bottom - glassCluster.top) / 2.0;
+            double capL = glassCluster.left + capRad;
+            double capR = glassCluster.right - capRad;
+            double capCY = (glassCluster.top + glassCluster.bottom) / 2.0;
+            auto coverage = [&](int px, int py) {
+                double qx = std::min(std::max(px + 0.5, capL), capR);
+                double dx = px + 0.5 - qx;
+                double dy = py + 0.5 - capCY;
+                double sd = std::sqrt(dx * dx + dy * dy) - capRad;
+                return std::clamp(0.5 - sd, 0.0, 1.0);
             };
             for (int yy = 0; yy < gh; ++yy) {
                 int py = glassCluster.top + yy;
                 if (py >= h) break;
                 for (int xx = 0; xx < gw; ++xx) {
                     int px2 = glassCluster.left + xx;
-                    if (px2 >= w || !inRound(px2, py, glassCluster, clusterRad)) continue;
+                    if (px2 >= w) continue;
+                    double cov = coverage(px2, py);
+                    if (cov <= 0.0) continue;
                     const BYTE* b = &blurB[(static_cast<size_t>(yy) * gw + xx) * 4];
                     BYTE* o = dst + static_cast<size_t>(py) * winW * 4 +
                               static_cast<size_t>(offsetX + px2) * 4;
-                    o[0] = static_cast<BYTE>(b[0] * 0.78 + 215 * 0.22);
-                    o[1] = static_cast<BYTE>(b[1] * 0.78 + 222 * 0.22);
-                    o[2] = static_cast<BYTE>(b[2] * 0.78 + 235 * 0.22);
-                    o[3] = 255;
+                    double gr = b[0] * 0.78 + 215 * 0.22;
+                    double gg = b[1] * 0.78 + 222 * 0.22;
+                    double gb = b[2] * 0.78 + 235 * 0.22;
+                    o[0] = static_cast<BYTE>(o[0] * (1.0 - cov) + gr * cov);
+                    o[1] = static_cast<BYTE>(o[1] * (1.0 - cov) + gg * cov);
+                    o[2] = static_cast<BYTE>(o[2] * (1.0 - cov) + gb * cov);
+                    o[3] = static_cast<BYTE>(o[3] * (1.0 - cov) + 255.0 * cov);
                 }
             }
             // Redraw the cluster icons sharp on top of the frosted glass.
