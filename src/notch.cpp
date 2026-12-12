@@ -465,9 +465,15 @@ struct Notch {
 
     double curW = 0;
     double curH = 0;
-    double fromW = 0, fromH = 0, toW = 0, toH = 0;
-    ULONGLONG animStart = 0;
-    UINT animMs = 0;
+    double toW = 0, toH = 0;
+    // Expand/collapse is a velocity-preserving spring (not a fixed-duration
+    // ease restarted per retarget): interrupting mid-flight reverses from
+    // the current position AND velocity, so reversals never hitch.
+    double velW = 0, velH = 0; // spring velocity, physical px/s
+    double springOmega = 16.0, springZeta = 0.8;
+    LONGLONG animLastQpc = 0;
+    int presentW = 0, presentH = 0; // last presented pill size (rounded)
+    int regionW = 0, regionH = 0;   // last SetWindowRgn pill size
     bool animating = false;
 
     Hit hoverHit = Hit::None;
@@ -1821,12 +1827,9 @@ void PositionNotch(double wFloat, double hFloat) {
     PresentFrame(w, h);
 }
 
-double EaseOutBack(double t) {
-    const double c1 = 1.25;
-    const double c3 = c1 + 1.0;
-    double u = t - 1.0;
-    return 1.0 + c3 * u * u * u + c1 * u * u;
-}
+// Size morphing uses a damped spring (see BeginMotion / OnAnimTick), not a
+// fixed-duration easing curve: retargets keep velocity, and the settle
+// (~300ms) feels responsive without an overshoot bounce restarting at zero.
 
 struct SizeWH {
     double w;
@@ -2101,14 +2104,43 @@ SizeWH TargetSize() {
     return CollapsedSize();
 }
 
-void StartAnimation(SizeWH target) {
-    g_notch.fromW = g_notch.curW;
-    g_notch.fromH = g_notch.curH;
+LONGLONG AnimNowQpc() {
+    LARGE_INTEGER t{};
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+// Aim the size spring at a new target. Velocity is deliberately NOT reset:
+// when the target flips mid-flight (expand -> collapse, screen switch),
+// the spring reverses from its current motion instead of restarting an
+// ease from zero, which is what made reversals hitch/jitter.
+void BeginMotion(SizeWH target) {
     g_notch.toW = target.w;
     g_notch.toH = target.h;
-    g_notch.animStart = GetTickCount64();
-    g_notch.animMs = g_notch.settings.perf == 3 ? 0 : (g_notch.expanded ? 380 : 320);
+    if (g_notch.settings.perf == 3) { // Still: no motion at all
+        g_notch.curW = target.w;
+        g_notch.curH = target.h;
+        g_notch.velW = g_notch.velH = 0;
+        g_notch.animating = false;
+        g_notch.animLastQpc = 0;
+        return;
+    }
+    // Expand: a touch softer with a whisper of overshoot (Dynamic Island
+    // feel). Collapse: snappier, less bounce — exits should be quicker
+    // than entrances so the island feels responsive, not trailing.
+    if (g_notch.expanded) {
+        g_notch.springOmega = 15.0;
+        g_notch.springZeta = 0.78;
+    } else {
+        g_notch.springOmega = 18.0;
+        g_notch.springZeta = 0.84;
+    }
+    if (!g_notch.animating) g_notch.animLastQpc = AnimNowQpc();
     g_notch.animating = true;
+}
+
+void StartAnimation(SizeWH target) {
+    BeginMotion(target);
 }
 
 void Expand(bool pin) {
@@ -2126,16 +2158,16 @@ void Collapse() {
 }
 
 void RetargetToTarget() {
-    if (g_notch.animating) return;
     SizeWH target = TargetSize();
+    // Mid-flight retargets just move the spring target (velocity kept), so
+    // a screen switch during a morph veers smoothly to the new size
+    // instead of finishing the old morph first and then starting another.
+    if (g_notch.animating) {
+        BeginMotion(target);
+        return;
+    }
     if (std::abs(target.w - g_notch.curW) > 1.0 || std::abs(target.h - g_notch.curH) > 1.0) {
-        g_notch.fromW = g_notch.curW;
-        g_notch.fromH = g_notch.curH;
-        g_notch.toW = target.w;
-        g_notch.toH = target.h;
-        g_notch.animStart = GetTickCount64();
-        g_notch.animMs = 260;
-        g_notch.animating = true;
+        BeginMotion(target);
     }
 }
 
@@ -4350,8 +4382,9 @@ void SwitchScreen(int to) {
     if (to == SCR_WEATHER) StartWeatherFetchIfNeeded(false);
     if (to == SCR_VOLUME && !g_notch.volLoaded) RefreshVolumeSessions();
     // Panel height follows the screen (like the reference: short music
-    // panel, tall home panel).
-    if (g_notch.expanded && !g_notch.animating) RetargetToTarget();
+    // panel, tall home panel). Mid-flight is fine: the spring retargets
+    // keeping its velocity.
+    if (g_notch.expanded) RetargetToTarget();
     if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
 }
 
@@ -4422,8 +4455,11 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         // the top row mostly transparent, showing a 1px gap at the screen edge.
         AddNotchPath(path, 0, -2, rc.right, rc.bottom + 2, topRadius, radius);
         // Soft stepped shadow under the pill (drawn into the alloc padding).
+        // Mid-morph only the strongest step is drawn (6 path fills/frame
+        // measured as real frame time); the full soft steps return at rest.
         if (!g_notch.settings.light && g_notch.settings.perf < 3) {
-            for (int off = 7; off >= 2; --off) {
+            int shadowSteps = g_notch.animating ? 2 : 7;
+            for (int off = shadowSteps; off >= 2; --off) {
                 Gdiplus::GraphicsPath shadowPath;
                 AddNotchPath(shadowPath, 0, -2 + S(off), rc.right, rc.bottom + 2, topRadius, radius);
                 Gdiplus::SolidBrush shadowBrush(AlphaColor(RGB(0, 0, 0),
@@ -4471,7 +4507,8 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
                             (g_notch.screen == SCR_HOME && g_notch.homeView == 0) ||
                             (g_notch.transitioning &&
                              (g_notch.transFrom == SCR_MUSIC || g_notch.transFrom == SCR_HOME));
-        if (!musicAmbient || !g_notch.music.hasTint || g_notch.settings.light || g_notch.settings.perf >= 2) return;
+        if (!musicAmbient || !g_notch.music.hasTint || g_notch.settings.light || g_notch.settings.perf >= 2 ||
+            g_notch.animating) return; // glow is ambient dressing; skip mid-morph (it's a soft radial tint, restore is invisible)
         int cx = S(80);
         int cy = S(90);
         int rx = S(180);
@@ -4638,13 +4675,22 @@ void PresentFrame(int w, int h) {
             tmpH = winH;
         }
         if (tmpDC && tmpBmp && tmpBits) {
-            std::memset(tmpBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
-            auto savedActions = g_notch.actions;
-            g_suppressChrome = true;
-            RenderNotch(tmpDC, w, h, offsetX);
-            g_suppressChrome = false;
-            g_notch.actions = savedActions;
-            BYTE* src = static_cast<BYTE*>(tmpBits);
+            // While morphing, blur the frame just rendered into the main
+            // DIB instead of rendering the whole panel a second time into
+            // the temp DIB (the cluster icons are redrawn sharp below
+            // either way, and mid-flight nobody can tell). The exact
+            // isolated-chrome render runs again once the spring settles.
+            bool cheapGlass = g_notch.animating;
+            BYTE* src = static_cast<BYTE*>(g_notch.dibBits);
+            if (!cheapGlass) {
+                std::memset(tmpBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
+                auto savedActions = g_notch.actions;
+                g_suppressChrome = true;
+                RenderNotch(tmpDC, w, h, offsetX);
+                g_suppressChrome = false;
+                g_notch.actions = savedActions;
+                src = static_cast<BYTE*>(tmpBits);
+            }
             BYTE* dst = static_cast<BYTE*>(g_notch.dibBits);
             int radius = 8;
             int gw = glassCluster.right - glassCluster.left;
@@ -4771,13 +4817,23 @@ void PresentFrame(int w, int h) {
     if (x < monitor.left) x = monitor.left;
 
     // Hit area follows the pill shape inside the constant-size window;
-    // the visible shape comes from the layered alpha.
-    HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), RadiusFor(static_cast<double>(w), h), 3);
-    if (region) {
-        OffsetRgn(region, offsetX, 0);
-        SetWindowRgn(hwnd, region, TRUE);
+    // the visible shape comes from the layered alpha. Only rebuild the
+    // region when the pill size actually changed, and never request a
+    // redraw for it (FALSE): requesting one made WM_PAINT present the
+    // same frame a second time on top of the layered present above,
+    // doubling per-frame render cost during morphs.
+    if (w != g_notch.regionW || h != g_notch.regionH) {
+        HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), RadiusFor(static_cast<double>(w), h), 3);
+        if (region) {
+            OffsetRgn(region, offsetX, 0);
+            SetWindowRgn(hwnd, region, FALSE);
+            g_notch.regionW = w;
+            g_notch.regionH = h;
+        }
     }
 
+    g_notch.presentW = w;
+    g_notch.presentH = h;
     POINT dst{x, monitor.top};
     SIZE size{winW, winH};
     POINT src{0, 0};
@@ -4791,8 +4847,16 @@ void PresentFrame(int w, int h) {
 void PaintNotch(HWND hwnd) {
     PAINTSTRUCT ps{};
     BeginPaint(hwnd, &ps);
-    PresentFrame(static_cast<int>(std::lround(g_notch.curW)),
-                 static_cast<int>(std::lround(g_notch.curH)));
+    int w = static_cast<int>(std::lround(g_notch.curW));
+    int h = static_cast<int>(std::lround(g_notch.curH));
+    // While morphing, the animation tick presents each new size directly;
+    // the per-tick invalidate at the end of OnAnimTick would otherwise
+    // make WM_PAINT re-render the identical frame a second time (same
+    // rounded size = same picture), doubling frame cost and dropping
+    // ticks. Content changes land on the next size-change present, or
+    // the settle present, moments later.
+    bool duplicate = g_notch.animating && w == g_notch.presentW && h == g_notch.presentH;
+    if (!duplicate) PresentFrame(w, h);
     EndPaint(hwnd, &ps);
 }
 
@@ -5150,20 +5214,49 @@ void OnAnimTick() {
     }
 
     if (g_notch.animating) {
-        double t = g_notch.animMs ? static_cast<double>(now - g_notch.animStart) / g_notch.animMs : 1.0;
-        if (t >= 1.0) {
+        // Spring step toward the target. Integration uses real elapsed
+        // time (QPC, sub-stepped to <=4ms), so a coalesced/late tick still
+        // lands on the correct position instead of jumping by tick count,
+        // and velocity carries into the next frame naturally.
+        LONGLONG qnow = AnimNowQpc();
+        LARGE_INTEGER qfr{};
+        QueryPerformanceFrequency(&qfr);
+        double dt = 0.016;
+        if (g_notch.animLastQpc && qfr.QuadPart > 0) {
+            dt = static_cast<double>(qnow - g_notch.animLastQpc) /
+                 static_cast<double>(qfr.QuadPart);
+        }
+        g_notch.animLastQpc = qnow;
+        if (dt < 0.0) dt = 0.0;
+        if (dt > 0.1) dt = 0.1;
+        const double omega = g_notch.springOmega;
+        const double stiff = omega * omega;
+        const double damp = 2.0 * g_notch.springZeta * omega;
+        int steps = std::max(1, static_cast<int>(std::ceil(dt / 0.004)));
+        double hStep = dt / steps;
+        for (int i = 0; i < steps; ++i) {
+            g_notch.velW += (stiff * (g_notch.toW - g_notch.curW) - damp * g_notch.velW) * hStep;
+            g_notch.velH += (stiff * (g_notch.toH - g_notch.curH) - damp * g_notch.velH) * hStep;
+            g_notch.curW += g_notch.velW * hStep;
+            g_notch.curH += g_notch.velH * hStep;
+        }
+        bool settled = std::abs(g_notch.toW - g_notch.curW) < 0.75 &&
+                       std::abs(g_notch.toH - g_notch.curH) < 0.75 &&
+                       std::abs(g_notch.velW) < 40.0 && std::abs(g_notch.velH) < 40.0;
+        if (settled) {
             g_notch.curW = g_notch.toW;
             g_notch.curH = g_notch.toH;
+            g_notch.velW = g_notch.velH = 0;
             g_notch.animating = false;
-            // A screen switch during this animation skipped its retarget;
-            // sync to the current screen/view now that we can animate again.
+            g_notch.animLastQpc = 0;
+            PositionNotch(g_notch.curW, g_notch.curH);
+            // A target change that arrived while settling still syncs now.
             RetargetToTarget();
-        } else {
-            double e = EaseOutBack(t);
-            g_notch.curW = g_notch.fromW + (g_notch.toW - g_notch.fromW) * e;
-            g_notch.curH = g_notch.fromH + (g_notch.toH - g_notch.fromH) * e;
+        } else if (static_cast<int>(std::lround(g_notch.curW)) != g_notch.presentW ||
+                   static_cast<int>(std::lround(g_notch.curH)) != g_notch.presentH) {
+            // Skip presents that would redraw the identical rounded size.
+            PositionNotch(g_notch.curW, g_notch.curH);
         }
-        PositionNotch(g_notch.curW, g_notch.curH);
     }
 
     if (!g_notch.expanded && g_notch.inside && now >= g_notch.dwellTick + 250) {
@@ -5640,12 +5733,12 @@ void HandleAction(int index) {
     case A_NavHome:
         g_notch.homeView = 0;
         SwitchScreen(SCR_HOME);
-        if (g_notch.expanded && !g_notch.animating) RetargetToTarget();
+        if (g_notch.expanded) RetargetToTarget();
         break;
     case A_NavMenu:
         SwitchScreen(SCR_HOME);
         g_notch.homeView = 1;
-        if (g_notch.expanded && !g_notch.animating) RetargetToTarget();
+        if (g_notch.expanded) RetargetToTarget();
         break;
     case A_HomePage:
         g_notch.homePage = a.param;
@@ -6683,6 +6776,8 @@ void DestroyNotch(HWND notch) {
 void LayoutNotch(HWND notch) {
     if (!notch) return;
     g_notch.animating = false;
+    g_notch.velW = g_notch.velH = 0;
+    g_notch.animLastQpc = 0;
     SizeWH size = TargetSize();
     g_notch.curW = size.w;
     g_notch.curH = size.h;
