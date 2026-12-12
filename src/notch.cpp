@@ -2345,7 +2345,10 @@ void DrawNotchLabel(HDC dc, const std::wstring& textIn, const RECT& rect, HFONT 
 void DrawArt(HDC dc, const RECT& rect);
 
 void DrawCollapsed(HDC dc, int width, int height) {
-    int cy = height / 2;
+    // Optical shift: content sits a touch above true center (the pill's
+    // deep bottom rounding makes dead-center content read as low).
+    int up = S(3);
+    int cy = height / 2 - up;
     int x = S(16);
     CompactInfo info = GetCompactInfo();
     if (info.eq) {
@@ -2356,7 +2359,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
         int eqX = width - S(16) - EqWidth();
         DrawEqGlow(dc, eqX, cy, true);
         DrawEqBars(dc, eqX, cy, true);
-        DrawNotchLabel(dc, info.text, RECT{x, 0, eqX - S(12), height},
+        DrawNotchLabel(dc, info.text, RECT{x, -up, eqX - S(12), height - up},
                        g_notch.calmMetaBold, g_notch.cText, 0);
         return;
     }
@@ -2389,7 +2392,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
                          ? info.dotColor
                          : g_notch.cText;
     if (info.kind == 9) color = g_notch.cSecondary;
-    DrawNotchLabel(dc, info.text, RECT{x, 0, width - S(16), height}, font, color, 0);
+    DrawNotchLabel(dc, info.text, RECT{x, -up, width - S(16), height - up}, font, color, 0);
 }
 
 
