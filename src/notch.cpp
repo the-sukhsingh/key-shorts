@@ -2638,10 +2638,13 @@ struct RoundedClipGuard {
 };
 
 void DrawArt(HDC dc, const RECT& rect) {
-    // Corner radius scales with the thumb (full-size art keeps 12; the
-    // 24px compact thumb gets a squircle instead of a near-circle).
+    // Corner radius scales with the thumb: full-size art keeps a 12px
+    // squircle, while the small compact thumb (<=30 logical) is fully
+    // rounded into a circle.
     int artSide = std::min(rect.right - rect.left, rect.bottom - rect.top);
-    int artRad = std::max(1, std::min(S(12), artSide * 3 / 10));
+    int artRad = artSide <= S(30)
+                     ? std::max(1, artSide / 2)
+                     : std::max(1, std::min(S(12), artSide * 3 / 10));
     if (g_notch.music.art) {
         {
         RoundedClipGuard guard(dc, rect, artRad);
