@@ -4454,19 +4454,10 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         // Extend 2px above the surface: a path edge exactly at y=0 leaves
         // the top row mostly transparent, showing a 1px gap at the screen edge.
         AddNotchPath(path, 0, -2, rc.right, rc.bottom + 2, topRadius, radius);
-        // Soft stepped shadow under the pill (drawn into the alloc padding).
-        // Mid-morph only the strongest step is drawn (6 path fills/frame
-        // measured as real frame time); the full soft steps return at rest.
-        if (!g_notch.settings.light && g_notch.settings.perf < 3) {
-            int shadowSteps = g_notch.animating ? 2 : 7;
-            for (int off = shadowSteps; off >= 2; --off) {
-                Gdiplus::GraphicsPath shadowPath;
-                AddNotchPath(shadowPath, 0, -2 + S(off), rc.right, rc.bottom + 2, topRadius, radius);
-                Gdiplus::SolidBrush shadowBrush(AlphaColor(RGB(0, 0, 0),
-                                                           static_cast<BYTE>((8 - off) * 7)));
-                g.FillPath(&shadowBrush, &shadowPath);
-            }
-        }
+        // No drawn drop shadow: this render surface is cropped to the pill,
+        // so offset shadow steps only survived as banded crescents along
+        // the bottom corners (the visible "shadow line" artifact). The
+        // antialiased path edge alone gives a clean, smooth corner.
         bool musicAmbient = g_notch.screen == SCR_MUSIC ||
                             (g_notch.screen == SCR_HOME && g_notch.homeView == 0) ||
                             (g_notch.transitioning &&
