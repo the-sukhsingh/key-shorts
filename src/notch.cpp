@@ -2772,7 +2772,16 @@ std::wstring LongDateText() {
 void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active, bool onGlass = false) {
     int cx = (r.left + r.right) / 2;
     int cy = (r.top + r.bottom) / 2;
-    auto SS = [](int v) { return theme::S((v * 4) / 5); };
+    // Glyphs were drawn for a 22-logical button; scale them with the actual
+    // button height so shrinking the button shrinks the glyphs too.
+    double fit = static_cast<double>(r.bottom - r.top) /
+                 static_cast<double>(std::max(1, S(22)));
+    auto SS = [&](int v) {
+        return static_cast<int>(std::lround(theme::S((v * 4) / 5) * fit));
+    };
+    auto FS = [&](int v) {
+        return static_cast<int>(std::lround(theme::S(v) * fit));
+    };
     // On the frosted pill the glyphs flip dark-on-light for contrast.
     COLORREF ink = onGlass ? (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0xB5, 0xB5, 0xB5))
                            : (active ? RGB(0xF5, 0xF5, 0xF5) : RGB(0x99, 0x99, 0x99));
@@ -2819,14 +2828,14 @@ void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active, bool onGlass = 
         return;
     }
     if (screen == 99) { // menu: three rounded bars, shorter middle bar
-        int bw = S(16), bh = S(2), gapY = S(3);
+        int bw = FS(16), bh = std::max(1, FS(2)), gapY = FS(3);
         int totalH = bh * 3 + gapY * 2;
         int y0 = cy - totalH / 2;
         for (int i = 0; i < 3; ++i) {
-            int w = (i == 1) ? S(11) : bw;
+            int w = (i == 1) ? FS(11) : bw;
             int x = cx - w / 2;
             int yy = y0 + i * (bh + gapY);
-            theme::FillRound(dc, RECT{x, yy, x + w, yy + bh}, S(1), ink);
+            theme::FillRound(dc, RECT{x, yy, x + w, yy + bh}, std::max(1, FS(1)), ink);
         }
         return;
     }
@@ -2882,7 +2891,7 @@ void DrawChrome(HDC dc, int width) {
         {SCR_TIMER, A_Tab, SCR_TIMER},
         {99, A_NavMenu, 0},
     };
-    int btnW = S(22), btnH = S(22), gap = S(5);
+    int btnW = S(19), btnH = S(19), gap = S(4);
     int clusterW = btnW * 4 + gap * 3 + S(4);
     RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(4)};
     // Frosted pill: no border/highlight — PresentFrame blends this fill
@@ -2900,7 +2909,7 @@ void DrawChrome(HDC dc, int width) {
         else active = g_notch.screen == kCluster[i].param;
         bool hot = ActionHot(kCluster[i].kind, kCluster[i].param);
         if (hot && !active) {
-            theme::FillRound(dc, btn, S(9), RGB(0x26, 0x26, 0x26));
+            theme::FillRound(dc, btn, S(8), RGB(0x26, 0x26, 0x26));
         }
         DrawNavIcon(dc, btn, kCluster[i].screen, active);
         RegAction(btn, kCluster[i].kind, kCluster[i].param);
@@ -4634,7 +4643,7 @@ void PresentFrame(int w, int h) {
     // Frosted tabs pill: blur the notch panel rendered underneath (no
     // chrome), tint it, and composite it UNDER the icons — fully opaque,
     // so nothing behind the notch ever shows through the pill.
-    RECT glassCluster{S(18), S(3), S(18) + S(22) * 4 + S(5) * 3 + S(4), S(3) + S(22) + S(4)};
+    RECT glassCluster{S(18), S(3), S(18) + S(19) * 4 + S(4) * 3 + S(4), S(3) + S(19) + S(4)};
     bool hasGlass = g_notch.expanded && !g_notch.settings.light;
     if (hasGlass) {
         static HDC tmpDC = nullptr;
@@ -4756,7 +4765,7 @@ void PresentFrame(int w, int h) {
             }
             // Redraw the cluster icons sharp on top of the frosted glass.
             static const int kScreens[4] = {SCR_HOME, SCR_CLIP, SCR_TIMER, 99};
-            int btnW2 = S(22), btnH2 = S(22), gap2 = S(5);
+            int btnW2 = S(19), btnH2 = S(19), gap2 = S(4);
             for (int i = 0; i < 4; ++i) {
                 int bx = offsetX + S(18) + S(2) + i * (btnW2 + gap2);
                 RECT btn{bx, S(5), bx + btnW2, S(5) + btnH2};
@@ -4773,7 +4782,7 @@ void PresentFrame(int w, int h) {
                     hot = EqualRect(&ar, &btn) == TRUE;
                 }
                 if (hot && !act) {
-                    theme::FillRound(g_notch.dibDC, btn, S(9), RGB(0x40, 0x40, 0x46));
+                    theme::FillRound(g_notch.dibDC, btn, S(8), RGB(0x40, 0x40, 0x46));
                 }
                 DrawNavIcon(g_notch.dibDC, btn, kScreens[i], act, true);
             }
