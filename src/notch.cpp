@@ -2773,9 +2773,10 @@ void DrawNavIcon(HDC dc, const RECT& r, int screen, bool active, bool onGlass = 
     int cx = (r.left + r.right) / 2;
     int cy = (r.top + r.bottom) / 2;
     // Glyphs were drawn for a 22-logical button; scale them with the actual
-    // button height so shrinking the button shrinks the glyphs too.
-    double fit = static_cast<double>(r.bottom - r.top) /
-                 static_cast<double>(std::max(1, S(22)));
+    // button height, then shrink by 0.86: the buttons/pill keep their full
+    // size, only the glyphs inside are smaller (more breathing room).
+    double fit = (static_cast<double>(r.bottom - r.top) /
+                  static_cast<double>(std::max(1, S(22)))) * 0.86;
     auto SS = [&](int v) {
         return static_cast<int>(std::lround(theme::S((v * 4) / 5) * fit));
     };
@@ -2917,7 +2918,7 @@ void DrawChrome(HDC dc, int width) {
         {SCR_TIMER, A_Tab, SCR_TIMER},
         {99, A_NavMenu, 0},
     };
-    int btnW = S(19), btnH = S(19), gap = S(4);
+    int btnW = S(22), btnH = S(22), gap = S(5);
     int clusterW = btnW * 4 + gap * 3 + S(4);
     RECT cluster{pad, S(3), pad + clusterW, S(3) + btnH + S(4)};
     // Frosted pill: no border/highlight — PresentFrame blends this fill
@@ -2935,7 +2936,7 @@ void DrawChrome(HDC dc, int width) {
         else active = g_notch.screen == kCluster[i].param;
         bool hot = ActionHot(kCluster[i].kind, kCluster[i].param);
         if (hot && !active) {
-            theme::FillRound(dc, btn, S(8), RGB(0x26, 0x26, 0x26));
+            theme::FillRound(dc, btn, S(9), RGB(0x26, 0x26, 0x26));
         }
         DrawNavIcon(dc, btn, kCluster[i].screen, active);
         RegAction(btn, kCluster[i].kind, kCluster[i].param);
@@ -4683,7 +4684,7 @@ void PresentFrame(int w, int h) {
     // Frosted tabs pill: blur the notch panel rendered underneath (no
     // chrome), tint it, and composite it UNDER the icons — fully opaque,
     // so nothing behind the notch ever shows through the pill.
-    RECT glassCluster{S(18), S(3), S(18) + S(19) * 4 + S(4) * 3 + S(4), S(3) + S(19) + S(4)};
+    RECT glassCluster{S(18), S(3), S(18) + S(22) * 4 + S(5) * 3 + S(4), S(3) + S(22) + S(4)};
     bool hasGlass = g_notch.expanded && !g_notch.settings.light;
     if (hasGlass) {
         static HDC tmpDC = nullptr;
@@ -4805,7 +4806,7 @@ void PresentFrame(int w, int h) {
             }
             // Redraw the cluster icons sharp on top of the frosted glass.
             static const int kScreens[4] = {SCR_HOME, SCR_CLIP, SCR_TIMER, 99};
-            int btnW2 = S(19), btnH2 = S(19), gap2 = S(4);
+            int btnW2 = S(22), btnH2 = S(22), gap2 = S(5);
             for (int i = 0; i < 4; ++i) {
                 int bx = offsetX + S(18) + S(2) + i * (btnW2 + gap2);
                 RECT btn{bx, S(5), bx + btnW2, S(5) + btnH2};
@@ -4822,7 +4823,7 @@ void PresentFrame(int w, int h) {
                     hot = EqualRect(&ar, &btn) == TRUE;
                 }
                 if (hot && !act) {
-                    theme::FillRound(g_notch.dibDC, btn, S(8), RGB(0x40, 0x40, 0x46));
+                    theme::FillRound(g_notch.dibDC, btn, S(9), RGB(0x40, 0x40, 0x46));
                 }
                 DrawNavIcon(g_notch.dibDC, btn, kScreens[i], act, true);
             }
