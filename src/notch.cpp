@@ -2857,25 +2857,51 @@ void DrawGearIcon(HDC dc, const RECT& r, COLORREF color, COLORREF /*holeColor*/)
     int cy = (r.top + r.bottom) / 2;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Gdiplus::GraphicsPath gear;
-    double rootR = S(5), tipR = S(7);
+    // Clean cog: shallow teeth on a round rim, sampled along the arcs and
+    // sized to the button rect. The old straight-chord star (root 5 / tip 7
+    // with chord-connected rim points) read as a spiky asterisk at 24px.
+    double fit = std::min(r.right - r.left, r.bottom - r.top);
+    double tipR = fit * 0.34;
+    double rootR = tipR * 0.78;
     auto gp = [&](double ang, double rad) {
         return Gdiplus::PointF(
             static_cast<Gdiplus::REAL>(cx + std::cos(ang) * rad),
             static_cast<Gdiplus::REAL>(cy + std::sin(ang) * rad));
     };
-    gear.StartFigure();
+    const double kHalfRoot = 0.32, kHalfTip = 0.17;
+    std::vector<Gdiplus::PointF> pts;
     for (int i = 0; i < 8; ++i) {
-        double a = i * 3.14159265 / 4.0;
-        gear.AddLine(gp(a - 0.32, rootR), gp(a - 0.17, tipR));
-        gear.AddLine(gp(a - 0.17, tipR), gp(a + 0.17, tipR));
-        gear.AddLine(gp(a + 0.17, tipR), gp(a + 0.32, rootR));
-        double na = (i + 1) * 3.14159265 / 4.0;
-        gear.AddLine(gp(a + 0.32, rootR), gp(na - 0.32, rootR));
+        double a = -3.14159265 / 2.0 + i * 3.14159265 / 4.0;
+        double rootL = a - kHalfRoot, tipL = a - kHalfTip;
+        double tipRr = a + kHalfTip, rootRr = a + kHalfRoot;
+        if (i > 0) {
+            double prevRootR = a - 3.14159265 / 4.0 + kHalfRoot;
+            for (int s = 1; s <= 3; ++s) {
+                pts.push_back(gp(prevRootR + (rootL - prevRootR) * s / 4.0, rootR));
+            }
+        }
+        pts.push_back(gp(rootL, rootR));
+        pts.push_back(gp(tipL, tipR));
+        for (int s = 1; s <= 2; ++s) {
+            pts.push_back(gp(tipL + (tipRr - tipL) * s / 3.0, tipR));
+        }
+        pts.push_back(gp(tipRr, tipR));
+        pts.push_back(gp(rootRr, rootR));
     }
-    gear.CloseFigure();
-    int holeR = S(2);
-    gear.AddEllipse(cx - holeR, cy - holeR, holeR * 2, holeR * 2);
+    { // closing root arc back to the first tooth
+        double start = -3.14159265 / 2.0 + 7 * 3.14159265 / 4.0 + kHalfRoot;
+        double end = -3.14159265 / 2.0 - kHalfRoot + 2 * 3.14159265;
+        for (int s = 1; s <= 3; ++s) {
+            pts.push_back(gp(start + (end - start) * s / 4.0, rootR));
+        }
+    }
+    Gdiplus::GraphicsPath gear;
+    gear.AddPolygon(pts.data(), static_cast<INT>(pts.size()));
+    double holeR = tipR * 0.30;
+    gear.AddEllipse(static_cast<Gdiplus::REAL>(cx - holeR),
+                    static_cast<Gdiplus::REAL>(cy - holeR),
+                    static_cast<Gdiplus::REAL>(holeR * 2),
+                    static_cast<Gdiplus::REAL>(holeR * 2));
     Gdiplus::SolidBrush brush(ToGdiColor(color));
     g.FillPath(&brush, &gear);
 }
@@ -2943,17 +2969,31 @@ void DrawChrome(HDC dc, int width) {
     if (BatteryInfo(&pct, &charging)) {
         wchar_t buf[16]{};
         swprintf_s(buf, L"%d%%", pct);
-        RECT txt{gear.left - S(84), gear.top, gear.left - S(34), gear.bottom};
+        // Clean battery: taller thin-outline body (the old 8px body with a
+        // thick stroke and overlapping nub read as a chunky blob), a small
+        // solid nub, and the level as an inset fill. % text sits
+        // right-aligned just before the body.
+        int cyGear = (gear.top + gear.bottom) / 2;
+        int batW = S(21), batH = S(11), nubW = S(2), nubGap = S(1);
+        int batRight = gear.left - S(9) - nubGap - nubW;
+        RECT bat{batRight - batW, cyGear - batH / 2, batRight, cyGear - batH / 2 + batH};
+        int txtRight = bat.left - S(8);
+        RECT txt{txtRight - S(52), gear.top, txtRight, gear.bottom};
         DrawNotchLabel(dc, buf, txt, g_notch.calmMeta, RGB(0xB5, 0xB5, 0xB5), 2);
-        RECT bat{gear.left - S(20), (gear.top + gear.bottom) / 2 - S(4),
-                 gear.left - S(7), (gear.top + gear.bottom) / 2 + S(4)};
-        theme::StrokeRound(dc, bat, S(3), RGB(0x8A, 0x8A, 0x8A));
-        theme::FillRound(dc, RECT{bat.right, bat.top + S(3), bat.right + S(2), bat.bottom - S(3)}, S(1),
-                         RGB(0x8A, 0x8A, 0x8A));
-        RECT fill{bat.left + S(2), bat.top + S(2),
-                  bat.left + S(2) + std::max(1, static_cast<int>((bat.right - bat.left - S(4)) * pct / 100)),
-                  bat.bottom - S(2)};
-        theme::FillRound(dc, fill, S(2), charging ? kGreen : RGB(0xFF, 0xFF, 0xFF));
+        COLORREF batOutline = RGB(0x99, 0x99, 0x99); // matches the gear's inactive gray
+        theme::StrokeRound(dc, bat, S(3), batOutline, 1.4f);
+        theme::FillRound(dc, RECT{bat.right + nubGap, cyGear - S(2), bat.right + nubGap + nubW, cyGear + S(2)},
+                         S(1), batOutline);
+        if (pct > 0) {
+            int inset = S(2);
+            int innerW = (bat.right - bat.left) - inset * 2;
+            int fillW = std::min(innerW, std::max(S(2), innerW * pct / 100));
+            COLORREF fillCol = charging ? kGreen
+                                        : (pct <= 20 ? RGB(0xF0, 0x4C, 0x4C) : RGB(0xED, 0xED, 0xEF));
+            theme::FillRound(dc, RECT{bat.left + inset, bat.top + inset,
+                                      bat.left + inset + fillW, bat.bottom - inset},
+                             S(2), fillCol);
+        }
     }
     // Gear dropdown menu (Customise Home / Open Settings / Hide / Quit).
     if (g_notch.menuOpen) {
