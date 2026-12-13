@@ -1232,7 +1232,8 @@ void DrawCollapsed(HDC dc, int width, int height) {
     // Items centered: artwork, text, EQ, dot/badge all share the pill's
     // vertical center.
     int cy = height / 2;
-    int x = S(16);
+    const int edgePad = S(20);
+    int x = edgePad;
     CompactInfo info = GetCompactInfo();
     if (info.eq) {
         int art = S(24);
@@ -1244,8 +1245,8 @@ void DrawCollapsed(HDC dc, int width, int height) {
         int artX = std::max(0, (height - art) / 2);
         RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
-        x = artX + art + S(12);
-        int eqX = width - S(16) - EqWidth();
+        x = artX + art + S(14);
+        int eqX = width - edgePad - EqWidth();
         int textRight = eqX - S(12);
         if (!info.timerText.empty()) {
             int chipW = S(62);
@@ -1291,10 +1292,10 @@ void DrawCollapsed(HDC dc, int width, int height) {
                          ? info.dotColor
                          : g_notch.cText;
     if (info.kind == 9) color = g_notch.cSecondary;
-    int textRight = width - S(16);
+    int textRight = width - edgePad;
     if (!info.timerText.empty()) {
         const int chipW = S(62);
-        RECT timerChip{width - S(16) - chipW, cy - S(9), width - S(16), cy + S(9)};
+        RECT timerChip{width - edgePad - chipW, cy - S(9), width - edgePad, cy + S(9)};
         theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
         theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
         DrawNotchLabel(dc, info.timerText, timerChip, g_notch.calmMetaBold, g_notch.cText, 1);
