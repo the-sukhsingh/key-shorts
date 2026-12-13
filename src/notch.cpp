@@ -2188,13 +2188,10 @@ void PaintClipboard(HDC dc, int width, int height) {
     theme::FillSolid(dc, RECT{pad, hairY, width - pad, hairY + 1}, g_notch.cHairline);
     int contentY = S(136);
 
-    const int previewH = S(150);
-    const int previewW = S(388);
-    RECT previewTile{pad, contentY, pad + previewW, contentY + previewH};
-    const int infoX = previewTile.right + S(18);
+    RECT previewTile{pad, contentY, width - pad, bottom};
+    const int infoX = pad;
     const int infoR = width - pad;
     const int actionH = S(30);
-    const int actionY = contentY + previewH - actionH;
 
     int chipX = infoX;
     int chipY = contentY + S(2);
@@ -2206,12 +2203,6 @@ void PaintClipboard(HDC dc, int width, int height) {
         chipX += w + S(6);
     };
 
-    auto firstLine = [](const std::wstring& t) {
-        std::wstring f = t.substr(0, t.find_first_of(L"\r\n"));
-        for (auto& ch : f)
-            if (ch == L'\t') ch = L' ';
-        return Trim(f);
-    };
     static std::map<std::wstring, Gdiplus::Bitmap*> thumbCache;
     auto loadThumb = [&](const std::wstring& path) -> Gdiplus::Bitmap* {
         auto it = thumbCache.find(path);
@@ -2282,12 +2273,9 @@ void PaintClipboard(HDC dc, int width, int height) {
         g.FillPath(&b, &star);
     };
 
-    // ---- Inline "add clip" composer ----------------------------------------
+    // ---- Add-clip editor ----------------------------------------------------
     if (g_notch.clipEditAdd) {
-        // The writing surface fills the panel height (no strip while
-        // composing), so the mode reads as a full editor rather than a small
-        // card stranded above empty space.
-        RECT addTile{previewTile.left, previewTile.top, previewTile.right, bottom};
+        RECT addTile{previewTile.left, previewTile.top, previewTile.right, previewTile.bottom};
         int addActionY = bottom - actionH;
         theme::FillRound(dc, addTile, S(12), g_notch.cRaised);
         theme::StrokeRound(dc, addTile, S(12), kBlue, 1.4f);
@@ -2307,8 +2295,8 @@ void PaintClipboard(HDC dc, int width, int height) {
             int cx = tx;
             if (!emptyDraft) {
                 cx += measure(g_notch.clipEditText.substr(
-                                  0, static_cast<size_t>(g_notch.clipEditCaret)),
-                              g_notch.calmBody);
+                                 0, static_cast<size_t>(g_notch.clipEditCaret)),
+                             g_notch.calmBody);
             }
             theme::FillSolid(dc,
                              RECT{cx, ty + S(1), cx + std::max(1, S(1)), ty + lineH - S(2)},
@@ -2321,8 +2309,8 @@ void PaintClipboard(HDC dc, int width, int height) {
         RestoreDC(dc, savedDCa);
         DeleteObject(tileClip);
 
-        drawChip(L"NEW CLIP", RGB(0x10, 0x18, 0x26), RGB(0x8F, 0xB6, 0xFF));
-        DrawNotchLabel(dc, L"New clip",
+        drawChip(L"New clip", RGB(0x10, 0x18, 0x26), RGB(0x8F, 0xB6, 0xFF));
+        DrawNotchLabel(dc, L"Add to clipboard",
                        RECT{infoX, contentY + S(30), infoR, contentY + S(54)}, SerifFont(),
                        g_notch.cText, 0);
         DrawNotchLabel(dc, L"Nothing is captured until you save.",
@@ -2335,212 +2323,166 @@ void PaintClipboard(HDC dc, int width, int height) {
         return;
     }
 
+    // ---- Empty state --------------------------------------------------------
     if (idxs.empty()) {
         int midY = (contentY + bottom) / 2;
         int rcx = width / 2;
         int ring = S(23);
-        RECT ringR{rcx - ring, midY - S(56) - ring, rcx + ring, midY - S(56) + ring};
+        RECT ringR{rcx - ring, midY - S(40) - ring, rcx + ring, midY - S(40) + ring};
         theme::FillEllipse(dc, ringR, g_notch.cRaised);
         theme::StrokeRound(dc, ringR, ring, g_notch.cHairline, 1.0f);
         int gw = S(18), gh = S(22);
-        int gx = rcx - gw / 2, gy = midY - S(56) - gh / 2;
+        int gx = rcx - gw / 2, gy = midY - S(40) - gh / 2;
         theme::StrokeRound(dc, RECT{gx, gy, gx + gw, gy + gh}, S(3), g_notch.cSecondary, 1.6f);
         theme::FillRound(dc, RECT{rcx - S(4), gy - S(2), rcx + S(4), gy + S(4)}, S(2),
                          g_notch.cSecondary);
         bool bare = g_notch.clipFilter == 0 && g_notch.clipSearch.empty();
         DrawNotchLabel(dc, bare ? L"Nothing copied yet" : L"No clips match",
-                       RECT{pad, midY - S(18), width - pad, midY + S(6)},
+                       RECT{pad, midY - S(2), width - pad, midY + S(22)},
                        g_notch.calmBodyBold, g_notch.cSecondary, 1);
         DrawNotchLabel(dc,
                        bare ? L"Copy text, an image or files and it lands here."
                             : L"Try another search or filter.",
-                       RECT{pad, midY + S(8), width - pad, midY + S(28)},
+                       RECT{pad, midY + S(26), width - pad, midY + S(46)},
                        g_notch.calmMeta, g_notch.cMuted, 1);
+        g_notch.clipMaxScroll = 0;
         return;
     }
 
-    // ---- Preview card ------------------------------------------------------
-    int previewIdx = -1;
-    for (int i : idxs) {
-        if (ActionHot(A_ClipCopy, i)) {
-            previewIdx = i;
-            break;
-        }
-    }
-    if (previewIdx < 0 && g_notch.clipPreview >= 0 &&
-        std::find(idxs.begin(), idxs.end(), g_notch.clipPreview) != idxs.end()) {
-        previewIdx = g_notch.clipPreview;
-    }
-    if (previewIdx < 0) previewIdx = idxs[0];
-    g_notch.clipPreview = previewIdx;
-    ClipItem& pc = g_notch.clips[static_cast<size_t>(previewIdx)];
-    bool cardHot = ActionHot(A_ClipCopy, previewIdx);
-
-    if (pc.kind == 1) {
-        Gdiplus::Bitmap* bmp = loadThumb(pc.text);
-        if (bmp) {
-            drawCover(bmp, previewTile, S(12));
-        } else {
-            theme::FillRound(dc, previewTile, S(12), g_notch.cRaised);
-            drawDocIcon(previewTile, g_notch.cSecondary);
-        }
-        theme::StrokeRound(dc, previewTile, S(12),
-                           cardHot ? g_notch.cSecondary : g_notch.cHairline, 1.0f);
-        if (!pc.extra.empty()) {
-            std::wstring dims = pc.extra;
-            for (auto& ch : dims)
-                if (ch == L'x') ch = L'\xD7';
-            int dimsW = measure(dims, g_notch.calmMetaBold);
-            int chipH2 = S(20);
-            RECT chip{previewTile.left + S(10), previewTile.bottom - S(10) - chipH2,
-                      previewTile.left + S(10) + dimsW + S(18),
-                      previewTile.bottom - S(10)};
-            theme::FillRound(dc, chip, chipH2 / 2, RGB(0x0C, 0x0C, 0x0E));
-            DrawNotchLabel(dc, dims, chip, g_notch.calmMetaBold, RGB(0xE8, 0xE8, 0xEC), 1);
-        }
-    } else if (pc.kind == 2) {
-        theme::FillRound(dc, previewTile, S(12), g_notch.cRaised);
-        drawDocIcon(previewTile, g_notch.cSecondary);
-        std::wstring fname = FileNameOf(pc.text);
-        if (!fname.empty()) {
-            DrawNotchLabel(dc, fname,
-                           RECT{previewTile.left + S(16), previewTile.bottom - S(36),
-                                previewTile.right - S(16), previewTile.bottom - S(12)},
-                           g_notch.calmMeta, g_notch.cSecondary, 1);
-        }
-        theme::StrokeRound(dc, previewTile, S(12),
-                           cardHot ? g_notch.cSecondary : g_notch.cHairline, 1.0f);
-    } else {
-        theme::FillRound(dc, previewTile, S(12), g_notch.cRaised);
-        DrawTextLines(dc, pc.text,
-                      RECT{previewTile.left + S(16), previewTile.top + S(12),
-                           previewTile.right - S(16), previewTile.bottom - S(12)},
-                      g_notch.calmBody, g_notch.cText, S(19), false);
-        theme::StrokeRound(dc, previewTile, S(12),
-                           cardHot ? g_notch.cSecondary : g_notch.cHairline, 1.0f);
-    }
-    RegAction(previewTile, A_ClipCopy, previewIdx);
-
-    // ---- Info column -------------------------------------------------------
-    if (pc.kind == 1) {
-        drawChip(L"IMAGE", RGB(0x10, 0x18, 0x26), RGB(0x8F, 0xB6, 0xFF));
-    } else if (pc.kind == 2) {
-        drawChip(L"FILE", RGB(0x0F, 0x1F, 0x16), RGB(0x7F, 0xD7, 0x9B));
-    } else {
-        drawChip(L"TEXT", g_notch.cRaisedHover, g_notch.cSecondary);
-    }
-    if (pc.pinned) drawChip(L"PINNED", RGB(0x10, 0x18, 0x26), RGB(0x8F, 0xB6, 0xFF));
-
-    std::wstring title = pc.kind == 0 ? firstLine(pc.text) : FileNameOf(pc.text);
-    if (title.empty()) title = pc.text;
-    int titleY = contentY + S(30);
-    DrawTextLines(dc, title, RECT{infoX, titleY, infoR, titleY + S(46)}, SerifFont(),
-                  g_notch.cText, S(21), false);
-
-    std::wstring meta;
-    if (pc.kind == 1) {
-        meta = pc.extra.empty() ? L"Image" : pc.extra + L" pixels";
-        for (auto& ch : meta)
-            if (ch == L'x') ch = L'\xD7';
-    } else if (pc.kind == 2) {
-        size_t slash = pc.text.find_last_of(L"\\/");
-        std::wstring folder = slash == std::wstring::npos ? L"" : pc.text.substr(0, slash);
-        size_t prev = folder.find_last_of(L"\\/");
-        std::wstring fname = prev == std::wstring::npos ? folder : folder.substr(prev + 1);
-        meta = fname.empty() ? pc.extra : fname + L" \xB7 " + pc.extra;
-    } else {
-        int lineCount = 1;
-        for (auto ch : pc.text)
-            if (ch == L'\n') ++lineCount;
-        meta = std::to_wstring(pc.text.size()) +
-               (pc.text.size() == 1 ? L" character" : L" characters") + L" \xB7 " +
-               std::to_wstring(lineCount) + (lineCount == 1 ? L" line" : L" lines");
-    }
-    DrawNotchLabel(dc, meta, RECT{infoX, titleY + S(48), infoR, titleY + S(68)},
-                   g_notch.calmMeta, g_notch.cMuted, 0);
-
-    Btn(dc, RECT{infoX, actionY, infoX + S(110), actionY + actionH}, L"Copy", A_ClipCopy,
-        previewIdx, 1);
-    Btn(dc, RECT{infoX + S(114), actionY, infoX + S(180), actionY + actionH},
-        pc.pinned ? L"Unpin" : L"Pin", A_ClipPin, previewIdx, 0);
-    Btn(dc, RECT{infoX + S(184), actionY, infoR, actionY + actionH}, L"Delete", A_ClipDel,
-        previewIdx, 2);
-
-    // ---- Thumbnail strip ---------------------------------------------------
-    int thumbH = S(62);
-    int thumbGap = S(8);
-    int stripY = bottom - S(4) - S(10) - thumbH;
-    int thumbW = (width - pad * 2 - thumbGap * 5) / 6;
-    int visibleThumbs = std::max(1, (width - pad * 2 + thumbGap) / (thumbW + thumbGap));
-    int maxScroll = std::max(0, static_cast<int>(idxs.size()) - visibleThumbs);
+    // ---- Clip gallery -------------------------------------------------------
+    // Equal cards form a two-row contact sheet. Every item shows its own
+    // content; the newest clips lead, and the wheel pages by a full row.
+    const int columns = width < S(600) ? 2 : 3;
+    const int gapX = S(10);
+    const int gapY = S(10);
+    const int rowsVisible = 2;
+    const int cardW = (width - pad * 2 - gapX * (columns - 1)) / columns;
+    const int cardH = (bottom - contentY - gapY) / rowsVisible;
+    const int totalRows = (static_cast<int>(idxs.size()) + columns - 1) / columns;
+    const int maxScroll = std::max(0, totalRows - rowsVisible);
     g_notch.clipMaxScroll = maxScroll;
-    if (g_notch.clipScroll > maxScroll) g_notch.clipScroll = maxScroll;
-    if (g_notch.clipScroll < 0) g_notch.clipScroll = 0;
-    for (int vi = 0; vi < visibleThumbs; ++vi) {
-        int flat = g_notch.clipScroll + vi;
-        if (flat >= static_cast<int>(idxs.size())) break;
-        int i = idxs[static_cast<size_t>(flat)];
-        ClipItem& c = g_notch.clips[static_cast<size_t>(i)];
-        int tx = pad + vi * (thumbW + thumbGap);
-        RECT thumb{tx, stripY, tx + thumbW, stripY + thumbH};
-        bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) ||
-                   ActionHot(A_ClipDel, i);
-        bool selected = i == previewIdx;
-        COLORREF bg = (selected || hot) ? g_notch.cRaisedHover : g_notch.cRaised;
-        if (c.kind == 1) {
-            Gdiplus::Bitmap* bmp = loadThumb(c.text);
-            if (bmp) {
-                drawCover(bmp, thumb, S(10));
+    g_notch.clipScroll = std::max(0, std::min(g_notch.clipScroll, maxScroll));
+
+    for (int row = 0; row < rowsVisible; ++row) {
+        for (int col = 0; col < columns; ++col) {
+            int flat = (g_notch.clipScroll + row) * columns + col;
+            if (flat >= static_cast<int>(idxs.size())) break;
+            int i = idxs[static_cast<size_t>(flat)];
+            ClipItem& clip = g_notch.clips[static_cast<size_t>(i)];
+            int x = pad + col * (cardW + gapX);
+            int y = contentY + row * (cardH + gapY);
+            RECT card{x, y, x + cardW, y + cardH};
+            const int radius = S(10);
+            const int footerH = S(30);
+            RECT preview{x + S(1), y + S(1), x + cardW - S(1), y + cardH - footerH};
+            RECT footer{x + S(1), card.bottom - footerH, card.right - S(1), card.bottom - S(1)};
+            bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) ||
+                       ActionHot(A_ClipDel, i);
+
+            theme::FillRound(dc, card, radius, g_notch.cRaised);
+            if (clip.kind == 1) {
+                Gdiplus::Bitmap* bmp = loadThumb(clip.text);
+                if (bmp) {
+                    drawCover(bmp, preview, radius);
+                } else {
+                    theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
+                    drawDocIcon(preview, g_notch.cSecondary);
+                }
+                if (!clip.extra.empty()) {
+                    std::wstring dims = clip.extra;
+                    for (auto& ch : dims)
+                        if (ch == L'x') ch = L'\xD7';
+                    int dimsW = measure(dims, g_notch.calmMetaBold);
+                    int chipH = S(18);
+                    RECT chip{preview.left + S(8), preview.bottom - chipH - S(7),
+                              preview.left + S(8) + dimsW + S(14), preview.bottom - S(7)};
+                    theme::FillRound(dc, chip, chipH / 2, RGB(0x0C, 0x0C, 0x0E));
+                    DrawNotchLabel(dc, dims, chip, g_notch.calmMetaBold,
+                                   RGB(0xE8, 0xE8, 0xEC), 1);
+                }
+            } else if (clip.kind == 2) {
+                theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
+                RECT iconRect{preview.left + S(10), preview.top, preview.left + S(54), preview.bottom};
+                drawDocIcon(iconRect, g_notch.cSecondary);
+                std::wstring name = FileNameOf(clip.text);
+                DrawTextLines(dc, name.empty() ? clip.text : name,
+                              RECT{preview.left + S(58), preview.top + S(8),
+                                   preview.right - S(10), preview.bottom - S(8)},
+                              g_notch.calmBody, g_notch.cText, S(17), false);
             } else {
-                theme::FillRound(dc, thumb, S(10), bg);
-                drawDocIcon(thumb, g_notch.cSecondary);
+                theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
+                DrawTextLines(dc, clip.text,
+                              RECT{preview.left + S(12), preview.top + S(9),
+                                   preview.right - S(12), preview.bottom - S(8)},
+                              g_notch.calmBody, g_notch.cText, S(17), false);
             }
-        } else if (c.kind == 2) {
-            theme::FillRound(dc, thumb, S(10), bg);
-            drawDocIcon(thumb, g_notch.cSecondary);
-        } else {
-            theme::FillRound(dc, thumb, S(10), bg);
-            DrawTextLines(dc, c.text,
-                          RECT{thumb.left + S(9), thumb.top + S(7), thumb.right - S(9),
-                               thumb.bottom - S(7)},
-                          g_notch.calmMeta, selected ? g_notch.cText : g_notch.cSecondary,
-                          S(15), false);
+
+            // Quiet content-type and size line keeps the collection scannable.
+            theme::FillSolid(dc, RECT{footer.left + S(9), footer.top, footer.right - S(9),
+                                      footer.top + 1}, g_notch.cHairline);
+            const wchar_t* kindLabel = clip.kind == 1 ? L"Image" : (clip.kind == 2 ? L"Files" : L"Text");
+            DrawNotchLabel(dc, kindLabel,
+                           RECT{footer.left + S(9), footer.top, footer.left + S(48), footer.bottom},
+                           g_notch.calmMetaBold, g_notch.cSecondary, 0);
+            std::wstring meta;
+            if (clip.kind == 1) {
+                meta = clip.extra;
+                for (auto& ch : meta)
+                    if (ch == L'x') ch = L'\xD7';
+            } else if (clip.kind == 2) {
+                meta = clip.extra;
+            } else {
+                meta = std::to_wstring(clip.text.size()) + L" chars";
+            }
+            DrawNotchLabel(dc, meta,
+                           RECT{footer.left + S(49), footer.top, footer.right - S(52), footer.bottom},
+                           g_notch.calmMeta, g_notch.cMuted, 0);
+
+            RECT pinRect{card.right - S(48), footer.top + S(4),
+                         card.right - S(26), footer.bottom - S(4)};
+            RECT delRect{card.right - S(25), footer.top + S(4),
+                         card.right - S(3), footer.bottom - S(4)};
+            bool pinHot = ActionHot(A_ClipPin, i);
+            bool delHot = ActionHot(A_ClipDel, i);
+            if (pinHot) theme::FillRound(dc, pinRect, S(5), g_notch.cRaisedHover);
+            if (delHot) theme::FillRound(dc, delRect, S(5), g_notch.cRaisedHover);
+            int pinCX = (pinRect.left + pinRect.right) / 2;
+            int pinCY = (pinRect.top + pinRect.bottom) / 2;
+            drawStar(pinCX, pinCY, S(5), clip.pinned ? kBlue : g_notch.cMuted);
+            DrawNotchLabel(dc, L"\xD7", delRect, g_notch.calmBody,
+                           delHot ? g_notch.cText : g_notch.cMuted, 1);
+
+            RegAction(card, A_ClipCopy, i);
+            RegAction(pinRect, A_ClipPin, i);
+            RegAction(delRect, A_ClipDel, i);
+            theme::StrokeRound(dc, card, radius, hot ? g_notch.cSecondary : g_notch.cHairline,
+                               hot ? 1.2f : 1.0f);
+
+            if (ActionHot(A_ClipCopy, i)) {
+                int copyW = S(44), copyH = S(20);
+                RECT copyChip{preview.right - copyW - S(8), preview.top + S(8),
+                              preview.right - S(8), preview.top + S(8) + copyH};
+                theme::FillRound(dc, copyChip, S(6), RGB(0x0C, 0x0C, 0x0E));
+                DrawNotchLabel(dc, L"Copy", copyChip, g_notch.calmMetaBold,
+                               RGB(0xE8, 0xE8, 0xEC), 1);
+            }
         }
-        if (selected) {
-            theme::StrokeRound(dc, thumb, S(10), kBlue, 1.5f);
-        } else if (hot) {
-            theme::StrokeRound(dc, thumb, S(10), g_notch.cMuted, 1.0f);
-        } else if (c.kind != 1) {
-            theme::StrokeRound(dc, thumb, S(10), g_notch.cHairline, 1.0f);
-        }
-        if (c.pinned) {
-            int r = S(9);
-            int bcx = thumb.right - S(6) - r;
-            int bcy = thumb.top + S(6) + r;
-            theme::FillEllipse(dc, RECT{bcx - r, bcy - r, bcx + r, bcy + r},
-                               RGB(0x0E, 0x0E, 0x10));
-            drawStar(bcx, bcy, S(5), kBlue);
-        }
-        RegAction(thumb, A_ClipCopy, i);
     }
-    // Slim scrollbar under the strip (draggable; the wheel scrolls too).
+
+    // A slim vertical track signals more rows without taking space from clips.
     if (maxScroll > 0) {
-        int sbY = bottom - S(3);
-        RECT track{pad, sbY, width - pad, sbY + S(3)};
+        int trackX = width - S(5);
+        RECT track{trackX, contentY + S(2), trackX + S(3), bottom - S(2)};
         theme::FillRound(dc, track, S(2), g_notch.cHairline);
-        int trackW = track.right - track.left;
-        int sbThumbW =
-            std::max(S(40), trackW * visibleThumbs / std::max(1, static_cast<int>(idxs.size())));
-        int sbThumbX = track.left + (trackW - sbThumbW) * g_notch.clipScroll / maxScroll;
-        RECT sbThumb{sbThumbX, track.top, sbThumbX + sbThumbW, track.bottom};
-        theme::FillRound(dc, sbThumb, S(2),
-                         g_notch.clipDrag ? g_notch.cText : g_notch.cMuted);
-        RegAction(track, A_ClipScrollTrack, 0);
+        int trackH = track.bottom - track.top;
+        int thumbH = std::max(S(28), trackH * rowsVisible / std::max(rowsVisible, totalRows));
+        int thumbY = track.top + (trackH - thumbH) * g_notch.clipScroll / maxScroll;
+        RECT thumb{track.left, thumbY, track.right, thumbY + thumbH};
+        theme::FillRound(dc, thumb, S(2), g_notch.clipDrag ? g_notch.cText : g_notch.cMuted);
+        RECT hitTrack{track.left - S(5), track.top, track.right + S(5), track.bottom};
+        RegAction(hitTrack, A_ClipScrollTrack, 0);
     }
 }
-
-
-
 
 
 
