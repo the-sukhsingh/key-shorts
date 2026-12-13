@@ -73,11 +73,11 @@ void OnListActivate();
 void OnListToggle(int index);
 
 int HeaderH() {
-    return theme::S(34);
+    return theme::S(38);
 }
 
 int RowH() {
-    return theme::S(44);
+    return theme::S(50);
 }
 
 int ContentH() {
@@ -487,13 +487,13 @@ void PaintList(HDC dc, int width, int height) {
     int rowHeight = RowH();
 
     theme::DrawLabel(dc, L"Name", RECT{columns.name, 0, columns.name + columns.nameW, header},
-                     theme::Font().meta, theme::kTextMuted);
+                     theme::Font().metaBold, theme::kTextMuted);
     theme::DrawLabel(dc, L"Trigger", RECT{columns.trig, 0, columns.trig + columns.trigW, header},
-                     theme::Font().meta, theme::kTextMuted);
+                     theme::Font().metaBold, theme::kTextMuted);
     theme::DrawLabel(dc, L"Action", RECT{columns.act, 0, columns.act + columns.actW, header},
-                     theme::Font().meta, theme::kTextMuted);
+                     theme::Font().metaBold, theme::kTextMuted);
     theme::DrawLabel(dc, L"Scope", RECT{columns.scope, 0, columns.scope + columns.scopeW, header},
-                     theme::Font().meta, theme::kTextMuted,
+                     theme::Font().metaBold, theme::kTextMuted,
                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     theme::FillSolid(dc, RECT{0, header - 1, width, header}, theme::kHairlineSoft);
 
@@ -509,7 +509,6 @@ void PaintList(HDC dc, int width, int height) {
 
         if (selected) {
             theme::FillSolid(dc, RECT{0, y, width, y + rowHeight}, theme::kRowSelected);
-            theme::FillSolid(dc, RECT{0, y, theme::S(2), y + rowHeight}, theme::kAccent);
         } else if (hovered) {
             theme::FillSolid(dc, RECT{0, y, width, y + rowHeight}, theme::kRowHover);
         }
@@ -531,7 +530,8 @@ void PaintList(HDC dc, int width, int height) {
 
         std::wstring name = rule.name.empty() ? std::wstring(L"(unnamed)") : rule.name;
         theme::DrawLabel(dc, name, RECT{columns.name, y, columns.name + columns.nameW, y + rowHeight},
-                         theme::Font().body, enabledRule ? theme::kText : theme::kTextMuted);
+                         enabledRule ? theme::Font().bodyBold : theme::Font().body,
+                         enabledRule ? theme::kText : theme::kTextMuted);
 
         theme::DrawKeycaps(dc, rule.trigger, columns.trig, y + (rowHeight - theme::S(22)) / 2,
                            columns.trigW, enabledRule);
@@ -590,14 +590,14 @@ void PaintList(HDC dc, int width, int height) {
         int trackY = header + theme::S(4);
         int trackH = height - trackY - theme::S(4);
         g_trackRect = RECT{trackX, trackY, trackX + trackWidth, trackY + trackH};
-        theme::FillRound(dc, g_trackRect, trackWidth / 2, RGB(0x0E, 0x11, 0x18));
+        theme::FillRound(dc, g_trackRect, trackWidth / 2, RGB(0x0E, 0x0E, 0x10));
 
         int thumbH = std::max(theme::S(24), trackH * height / std::max(height, ContentH()));
         int thumbY = trackY + (trackH - thumbH) * g_scroll / maxScroll;
         g_thumbRect = RECT{trackX, thumbY, trackX + trackWidth, thumbY + thumbH};
         theme::FillRound(dc, g_thumbRect, trackWidth / 2,
-                         (g_scrollHot || g_dragScroll) ? RGB(0x3A, 0x42, 0x52)
-                                                       : RGB(0x2A, 0x31, 0x40));
+                         (g_scrollHot || g_dragScroll) ? RGB(0x3A, 0x3A, 0x40)
+                                                       : RGB(0x2A, 0x2A, 0x2E));
     }
 
     RestoreDC(dc, saved);
@@ -617,16 +617,16 @@ void PaintMain(HWND hwnd) {
 
     int textX = margin;
     theme::DrawLabel(dc, L"KeyShorts",
-                      RECT{textX, theme::S(12), textX + theme::S(320), theme::S(34)},
-                      theme::Font().wordmark, theme::kText);
+                      RECT{textX, theme::S(10), textX + theme::S(320), theme::S(38)},
+                      theme::Font().title, theme::kText);
 
     std::wstring status;
     COLORREF dotColor = theme::kAccent;
     StatusInfo(status, dotColor);
-    theme::FillEllipse(dc, RECT{textX, theme::S(39), textX + theme::S(6), theme::S(45)}, dotColor);
+    theme::FillEllipse(dc, RECT{textX, theme::S(44), textX + theme::S(6), theme::S(50)}, dotColor);
     theme::DrawLabel(dc, status,
-                     RECT{textX + theme::S(12), theme::S(33), textX + theme::S(360),
-                          theme::S(51)},
+                     RECT{textX + theme::S(12), theme::S(38), textX + theme::S(360),
+                          theme::S(56)},
                      theme::Font().meta, theme::kTextSecondary);
 
     int switchX = client.right - margin - theme::S(36);
@@ -642,15 +642,15 @@ void PaintMain(HWND hwnd) {
     int footerY = client.bottom - theme::S(38);
     std::wstring count = std::to_wstring(g_cfg.rules.size());
     count += g_cfg.rules.size() == 1 ? L" rule" : L" rules";
-    SIZE countSize = theme::MeasureText(dc, count, theme::Font().mono);
+    SIZE countSize = theme::MeasureText(dc, count, theme::Font().meta);
     theme::DrawLabel(dc, count, RECT{margin, footerY, margin + countSize.cx, footerY + theme::S(18)},
-                     theme::Font().mono, theme::kTextMuted);
+                     theme::Font().meta, theme::kTextMuted);
     if (g_invalid > 0) {
         std::wstring invalid = L", " + std::to_wstring(g_invalid) + L" invalid";
         theme::DrawLabel(dc, invalid,
                          RECT{margin + countSize.cx, footerY,
                               margin + countSize.cx + theme::S(180), footerY + theme::S(18)},
-                         theme::Font().mono, theme::kDanger);
+                         theme::Font().meta, theme::kDanger);
     }
 
     EndPaint(hwnd, &ps);
