@@ -878,7 +878,7 @@ CompactInfo GetCompactInfo() {
 
 SizeWH CollapsedSize() {
     // Fixed outer width keeps the island steady as titles, timers and toasts change.
-    return {static_cast<double>(S(200)), static_cast<double>(S(kCollapsedH))};
+    return {static_cast<double>(S(180)), static_cast<double>(S(kCollapsedH))};
 }
 
 double ExpandedWidth();
@@ -1213,7 +1213,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
     // Items centered: artwork, text, EQ, dot/badge all share the pill's
     // vertical center.
     int cy = height / 2;
-    const int edgePad = S(20);
+    const int edgePad = S(16);
     int x = edgePad;
     CompactInfo info = GetCompactInfo();
     if (info.art) {
@@ -1223,11 +1223,11 @@ void DrawCollapsed(HDC dc, int width, int height) {
         int artX = S(16);
         RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
-        x = artX + art + S(14);
+        x = artX + art + S(12);
         int rightX = width - edgePad - EqWidth();
         int textRight = rightX - S(12);
         if (!info.timerText.empty()) {
-            int chipW = S(56);
+            int chipW = S(48);
             RECT timerChip{rightX - S(8) - chipW, cy - S(9), rightX - S(8), cy + S(9)};
             theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
             theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
@@ -1254,7 +1254,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
     if (info.kind == 9) color = g_notch.cSecondary;
     int textRight = width - edgePad;
     if (!info.timerText.empty()) {
-        const int chipW = S(56);
+        const int chipW = S(48);
         RECT timerChip{width - edgePad - chipW, cy - S(9), width - edgePad, cy + S(9)};
         theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
         theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
