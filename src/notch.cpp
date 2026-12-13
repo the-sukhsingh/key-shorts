@@ -36,7 +36,7 @@ constexpr wchar_t kInputClass[] = L"KeyShortsNotchInput";
 
 // Home panel and backing surface, logical (96-DPI) units.
 constexpr int kPanelW = 460;
-constexpr int kPanelH = 196;
+constexpr int kPanelH = 154;
 constexpr int kCollapsedH = 34; // compact pill height: room for 24px artwork + type
 
 enum ActionKind {
@@ -805,6 +805,7 @@ struct CompactInfo {
                   // 5 focus, 6 stopwatch, 7 music paused, 9 idle, 10 copied toast
     std::wstring text;
     std::wstring timerText;
+    bool art = false;
     bool eq = false;
     bool dot = false;
     bool tick = false; // drawn checkmark icon (clipboard toast)
@@ -837,6 +838,7 @@ CompactInfo GetCompactInfo(bool ignoreToast = false) {
     bool musicShown = g_notch.music.hasSession && !g_notch.music.title.empty();
     if (musicShown) {
         info.kind = g_notch.music.playing ? 3 : 7;
+        info.art = true;
         info.eq = g_notch.music.playing;
         info.text = g_notch.music.title;
         int runningTimer = SoonestTimerIndex();
@@ -976,7 +978,7 @@ double ExpandedWidth() {
 }
 
 SizeWH ExpandedSize() {
-    return {ExpandedWidth(), static_cast<double>(S(196))};
+    return {ExpandedWidth(), static_cast<double>(S(154))};
 }
 
 SizeWH TargetSize() {
@@ -1213,7 +1215,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
     const int edgePad = S(20);
     int x = edgePad;
     CompactInfo info = GetCompactInfo();
-    if (info.eq) {
+    if (info.art) {
         int art = S(24);
         // Concentric with the pill's rounded left end (end-cap radius
         // height/2, center at (height/2, cy)): the artwork's circle then
@@ -1224,19 +1226,21 @@ void DrawCollapsed(HDC dc, int width, int height) {
         RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
         x = artX + art + S(14);
-        int eqX = width - edgePad - EqWidth();
-        int textRight = eqX - S(12);
+        int rightX = width - edgePad - (info.eq ? EqWidth() : 0);
+        int textRight = rightX - (info.eq ? S(12) : 0);
         if (!info.timerText.empty()) {
             int chipW = S(62);
-            RECT timerChip{eqX - S(8) - chipW, cy - S(9), eqX - S(8), cy + S(9)};
+            RECT timerChip{rightX - S(8) - chipW, cy - S(9), rightX - S(8), cy + S(9)};
             theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
             theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
             DrawNotchLabel(dc, info.timerText, timerChip, g_notch.calmMetaBold,
                            g_notch.cText, 1);
             textRight = timerChip.left - S(8);
         }
-        DrawEqGlow(dc, eqX, cy, true);
-        DrawEqBars(dc, eqX, cy, true);
+        if (info.eq) {
+            DrawEqGlow(dc, rightX, cy, true);
+            DrawEqBars(dc, rightX, cy, true);
+        }
         DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height},
                        g_notch.calmMetaBold, g_notch.cText, 1);
         return;
@@ -1537,20 +1541,20 @@ void PaintHome(HDC dc, int width, int height) {
     // Song home: the music panel.
     bool shown = g_notch.music.hasSession && !g_notch.music.title.empty();
     COLORREF tintMid = g_notch.music.hasTint ? g_notch.music.tintMid : theme::kAccent;
-    RECT art{pad, S(46), pad + S(48), S(46) + S(48)};
+    RECT art{pad, S(34), pad + S(48), S(34) + S(48)};
     DrawArt(dc, art);
     int textX = art.right + S(14);
     int titleRight = width - pad;
     if (shown && g_notch.music.playing) {
         titleRight = width - pad - EqWidth() - S(12);
-        DrawEqBars(dc, width - pad - EqWidth(), S(62), true);
+        DrawEqBars(dc, width - pad - EqWidth(), S(50), true);
     }
     DrawNotchLabel(dc, shown ? g_notch.music.title : L"No music playing",
-                   RECT{textX, S(48), titleRight, S(72)}, SerifFont(),
+                   RECT{textX, S(36), titleRight, S(60)}, SerifFont(),
                    shown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = shown ? g_notch.music.artist : L"Play a song in Spotify or your browser";
     if (shown && !g_notch.music.app.empty() && !artist.empty()) artist += L" \xB7 " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(74), width - pad, S(94)}, g_notch.calmMeta,
+    DrawNotchLabel(dc, artist, RECT{textX, S(62), width - pad, S(82)}, g_notch.calmMeta,
                    g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
@@ -1562,7 +1566,7 @@ void PaintHome(HDC dc, int width, int height) {
     std::int64_t drawPos = g_notch.scrubbing
                                ? static_cast<std::int64_t>(g_notch.scrubFrac * static_cast<double>(dur))
                                : pos;
-    int progY = S(112);
+    int progY = S(98);
     RECT elapsedR{pad, progY - S(3), pad + S(64), progY + S(13)};
     RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
     RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
@@ -1584,7 +1588,7 @@ void PaintHome(HDC dc, int width, int height) {
     int gapA = S(12), gapB = S(20);
     int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize;
     int gx = (width - totalW) / 2;
-    int cyBase = S(132);
+    int cyBase = S(110);
     RECT listR{gx, cyBase + S(6), gx + iconSize, cyBase + S(6) + iconSize};
     RECT prevR{listR.right + gapA, cyBase + S(4), listR.right + gapA + sideSize, cyBase + S(4) + sideSize};
     RECT playR{prevR.right + gapB, cyBase, prevR.right + gapB + playSize, cyBase + playSize};
