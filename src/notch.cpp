@@ -893,7 +893,7 @@ int RadiusFor(double wFloat, int h) {
         if (f > 1) f = 1;
     }
     int collapsedR = h / 2;
-    int expandedR = S(28);
+    int expandedR = S(36);
     return static_cast<int>(std::lround(collapsedR + (expandedR - collapsedR) * f));
 }
 
@@ -1710,7 +1710,9 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     }
 
     int saved = SaveDC(memory);
-    HRGN clip = ShapeRegion(rc.right, rc.bottom, topRadius, radius, 2);
+    // Keep the raster clip well outside the antialiased edge so its pixel
+    // steps cannot cut into the smooth corner fringe.
+    HRGN clip = ShapeRegion(rc.right, rc.bottom, topRadius, radius, 6);
     if (clip) SelectClipRgn(memory, clip);
 
     auto drawGlow = [&]() {
@@ -1834,7 +1836,7 @@ void PresentFrame(int w, int h) {
         Gdiplus::Pen pen(Gdiplus::Color(120, static_cast<BYTE>(GetRValue(outlineColor)),
                                         static_cast<BYTE>(GetGValue(outlineColor)),
                                         static_cast<BYTE>(GetBValue(outlineColor))),
-                         static_cast<Gdiplus::REAL>(std::max(1, S(1))));
+                         1.5f);
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         g.DrawPath(&pen, &outline);
     }
@@ -1858,7 +1860,7 @@ void PresentFrame(int w, int h) {
     // same frame a second time on top of the layered present above,
     // doubling per-frame render cost during morphs.
     if (w != g_notch.regionW || h != g_notch.regionH) {
-        HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), RadiusFor(static_cast<double>(w), h), 3);
+        HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), RadiusFor(static_cast<double>(w), h), 8);
         if (region) {
             OffsetRgn(region, offsetX, 0);
             SetWindowRgn(hwnd, region, FALSE);
