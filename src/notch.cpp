@@ -901,7 +901,7 @@ CompactInfo GetCompactInfo(bool ignoreToast = false) {
 
 SizeWH CollapsedSize() {
     // Fixed outer width keeps the island steady as titles, timers and toasts change.
-    return {static_cast<double>(S(280)), static_cast<double>(S(kCollapsedH))};
+    return {static_cast<double>(S(240)), static_cast<double>(S(kCollapsedH))};
 }
 
 double ExpandedWidth();
