@@ -1259,7 +1259,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
         DrawEqGlow(dc, eqX, cy, true);
         DrawEqBars(dc, eqX, cy, true);
         DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height},
-                       g_notch.calmMetaBold, g_notch.cText, 0);
+                       g_notch.calmMetaBold, g_notch.cText, 1);
         return;
     }
     if (info.tick) {
@@ -1300,7 +1300,8 @@ void DrawCollapsed(HDC dc, int width, int height) {
         DrawNotchLabel(dc, info.timerText, timerChip, g_notch.calmMetaBold, g_notch.cText, 1);
         textRight = timerChip.left - S(8);
     }
-    DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height}, font, color, 0);
+    DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height}, font, color,
+                   info.kind == 7 ? 1 : 0);
 }
 
 
@@ -1767,11 +1768,11 @@ void PaintHome(HDC dc, int width, int height) {
 void PaintPanelCanvas(HDC dc, int width, int height) {
     Gdiplus::Graphics g(dc);
     Gdiplus::LinearGradientBrush bg(Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
-                                    ToGdiColor(RGB(0x15, 0x16, 0x18)),
-                                    ToGdiColor(RGB(0x09, 0x0A, 0x0C)));
-    const Gdiplus::Color stops[3] = {ToGdiColor(RGB(0x15, 0x16, 0x18)),
-                                     ToGdiColor(RGB(0x10, 0x11, 0x13)),
-                                     ToGdiColor(RGB(0x09, 0x0A, 0x0C))};
+                                    ToGdiColor(RGB(0x23, 0x24, 0x27)),
+                                    ToGdiColor(RGB(0x0B, 0x0C, 0x0F)));
+    const Gdiplus::Color stops[3] = {ToGdiColor(RGB(0x23, 0x24, 0x27)),
+                                     ToGdiColor(RGB(0x16, 0x18, 0x1B)),
+                                     ToGdiColor(RGB(0x0B, 0x0C, 0x0F))};
     const Gdiplus::REAL positions[3] = {0.0f, 0.52f, 1.0f};
     bg.SetInterpolationColors(stops, positions, 3);
     g.FillRectangle(&bg, 0, 0, width, height);
