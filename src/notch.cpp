@@ -1562,37 +1562,41 @@ void PaintHome(HDC dc, int width, int height) {
     DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmMeta, tintMid, 0);
     DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMeta, tintMid, 2);
 
-    // Grouped transport cluster: quiet circular secondary buttons around a
-    // single bright primary play/pause button.
-    const int playSize = S(44), sideSize = S(36), iconSize = S(36);
-    const int gapA = S(18), gapB = S(24);
-    const int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize;
+    // Grouped transport cluster: three softly shaded circular controls with
+    // a slightly stronger primary play/pause button.
+    const int playSize = S(44), sideSize = S(36);
+    const int controlGap = S(34);
+    const int totalW = sideSize + controlGap + playSize + controlGap + sideSize;
     const int gx = (width - totalW) / 2;
     const int controlCY = height - S(12) - playSize / 2;
-    RECT listR{gx, controlCY - iconSize / 2, gx + iconSize,
-               controlCY - iconSize / 2 + iconSize};
-    RECT prevR{listR.right + gapA, controlCY - sideSize / 2,
-               listR.right + gapA + sideSize, controlCY - sideSize / 2 + sideSize};
-    RECT playR{prevR.right + gapB, controlCY - playSize / 2,
-               prevR.right + gapB + playSize, controlCY - playSize / 2 + playSize};
-    RECT nextR{playR.right + gapB, controlCY - sideSize / 2,
-               playR.right + gapB + sideSize, controlCY - sideSize / 2 + sideSize};
+    RECT prevR{gx, controlCY - sideSize / 2, gx + sideSize,
+               controlCY - sideSize / 2 + sideSize};
+    RECT playR{prevR.right + controlGap, controlCY - playSize / 2,
+               prevR.right + controlGap + playSize, controlCY - playSize / 2 + playSize};
+    RECT nextR{playR.right + controlGap, controlCY - sideSize / 2,
+               playR.right + controlGap + sideSize, controlCY - sideSize / 2 + sideSize};
     auto drawControl = [&](const RECT& rect, int action, int glyph, bool primary) {
         int idx = RegAction(rect, action, 0);
         RECT r = PressShrink(rect, idx);
         bool hot = idx == g_notch.hoverAction;
-        COLORREF bg = primary
-                          ? (shown ? (hot ? RGB(0xE2, 0xE2, 0xE6) : RGB(0xF5, 0xF5, 0xF7))
-                                   : RGB(0x19, 0x19, 0x1B))
-                          : (hot ? RGB(0x27, 0x27, 0x2A) : RGB(0x19, 0x19, 0x1B));
-        theme::FillEllipse(dc, r, bg);
-        theme::StrokeRound(dc, r, (r.bottom - r.top) / 2, g_notch.cHairline, 1.0f);
-        COLORREF fg = primary && shown ? RGB(0x12, 0x12, 0x14)
-                                       : (shown ? (hot ? g_notch.cText : g_notch.cSecondary)
-                                                : g_notch.cMuted);
+        COLORREF top = primary ? (hot ? RGB(0x46, 0x47, 0x4C) : RGB(0x38, 0x39, 0x3E))
+                               : (hot ? RGB(0x31, 0x32, 0x35) : RGB(0x26, 0x27, 0x2A));
+        COLORREF bottom = primary ? (hot ? RGB(0x2B, 0x2C, 0x30) : RGB(0x21, 0x22, 0x25))
+                                  : (hot ? RGB(0x20, 0x21, 0x23) : RGB(0x16, 0x17, 0x19));
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::GraphicsPath path;
+        path.AddEllipse(Gdiplus::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
+        Gdiplus::LinearGradientBrush brush(Gdiplus::Point(r.left, r.top),
+                                           Gdiplus::Point(r.left, r.bottom),
+                                           ToGdiColor(top), ToGdiColor(bottom));
+        g.FillPath(&brush, &path);
+        Gdiplus::Pen pen(ToGdiColor(g_notch.cHairline), 1.0f);
+        g.DrawPath(&pen, &path);
+        COLORREF fg = shown ? (primary || hot ? g_notch.cText : g_notch.cSecondary)
+                            : g_notch.cMuted;
         DrawTransportGlyph(dc, r, glyph, fg);
     };
-    drawControl(listR, A_OpenMain, 4, false);
     drawControl(prevR, A_Prev, 0, false);
     drawControl(playR, A_Play, g_notch.music.playing ? 2 : 1, true);
     drawControl(nextR, A_Next, 3, false);
