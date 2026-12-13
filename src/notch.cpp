@@ -1212,7 +1212,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
     // Items centered: artwork, text, EQ, dot/badge all share the pill's
     // vertical center.
     int cy = height / 2;
-    const int edgePad = S(20);
+    const int edgePad = S(26);
     int x = edgePad;
     CompactInfo info = GetCompactInfo();
     if (info.art) {
