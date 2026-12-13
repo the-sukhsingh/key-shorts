@@ -1813,7 +1813,7 @@ void PresentFrame(int w, int h) {
         outline.AddArc(x0, y1 - 2 * rb, 2 * rb, 2 * rb, 90, 90);
         outline.AddLine(x0, y1 - rb, x0, 0);
         Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
-                         static_cast<Gdiplus::REAL>(std::max(2, S(2))));
+                         static_cast<Gdiplus::REAL>(std::max(1, S(1))));
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         g.DrawPath(&pen, &outline);
     }
