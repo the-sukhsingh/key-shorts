@@ -1534,26 +1534,27 @@ void ScenicCard(HDC dc, const RECT& r, COLORREF top, COLORREF bottom, bool grass
 
 
 void PaintHome(HDC dc, int width, int height) {
-    (void)height;
     int pad = S(18);
     // Song home: the music panel.
     bool shown = g_notch.music.hasSession && !g_notch.music.title.empty();
     COLORREF tintMid = g_notch.music.hasTint ? g_notch.music.tintMid : theme::kAccent;
-    RECT art{pad, S(34), pad + S(48), S(34) + S(48)};
+    const int artSize = S(60);
+    const int artY = S(14);
+    RECT art{pad, artY, pad + artSize, artY + artSize};
     DrawArt(dc, art);
-    int textX = art.right + S(14);
+    int textX = art.right + S(16);
     int titleRight = width - pad;
     if (shown && g_notch.music.playing) {
         titleRight = width - pad - EqWidth() - S(12);
-        DrawEqBars(dc, width - pad - EqWidth(), S(50), true);
+        DrawEqBars(dc, width - pad - EqWidth(), artY + artSize / 2, true);
     }
     DrawNotchLabel(dc, shown ? g_notch.music.title : L"No music playing",
-                   RECT{textX, S(36), titleRight, S(60)}, SerifFont(),
+                   RECT{textX, artY + S(4), titleRight, artY + S(28)}, SerifFont(),
                    shown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = shown ? g_notch.music.artist : L"Play a song in Spotify or your browser";
     if (shown && !g_notch.music.app.empty() && !artist.empty()) artist += L" \xB7 " + g_notch.music.app;
-    DrawNotchLabel(dc, artist, RECT{textX, S(62), width - pad, S(82)}, g_notch.calmMeta,
-                   g_notch.cSecondary, 0);
+    DrawNotchLabel(dc, artist, RECT{textX, artY + S(30), width - pad, artY + S(50)},
+                   g_notch.calmMeta, g_notch.cSecondary, 0);
 
     std::int64_t pos = MusicPositionTicks();
     std::int64_t dur = g_notch.music.durationTicks;
@@ -1564,7 +1565,7 @@ void PaintHome(HDC dc, int width, int height) {
     std::int64_t drawPos = g_notch.scrubbing
                                ? static_cast<std::int64_t>(g_notch.scrubFrac * static_cast<double>(dur))
                                : pos;
-    int progY = S(98);
+    int progY = artY + artSize + S(18);
     RECT elapsedR{pad, progY - S(3), pad + S(64), progY + S(13)};
     RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
     RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
@@ -1582,11 +1583,11 @@ void PaintHome(HDC dc, int width, int height) {
     DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMeta, tintMid, 2);
 
     // Grouped transport cluster: list . prev . play . next.
-    int playSize = S(38), sideSize = S(30), iconSize = S(26);
-    int gapA = S(12), gapB = S(20);
+    int playSize = S(40), sideSize = S(32), iconSize = S(28);
+    int gapA = S(16), gapB = S(26);
     int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize;
     int gx = (width - totalW) / 2;
-    int cyBase = S(110);
+    int cyBase = height - S(12) - playSize;
     RECT listR{gx, cyBase + S(6), gx + iconSize, cyBase + S(6) + iconSize};
     RECT prevR{listR.right + gapA, cyBase + S(4), listR.right + gapA + sideSize, cyBase + S(4) + sideSize};
     RECT playR{prevR.right + gapB, cyBase, prevR.right + gapB + playSize, cyBase + playSize};
