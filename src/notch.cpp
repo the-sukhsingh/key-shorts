@@ -226,6 +226,22 @@ struct Notch {
     bool dragging = false;
     POINT dragStartCursor{};
     Hit pressHit = Hit::None;
+    // Deferred single-click for body toggles and transport buttons: a
+    // click is held until the double-click interval expires, so a
+    // double-click (the center gesture) can cancel it instead of firing
+    // pause/next/toggle from its constituent presses. See WM_LBUTTONUP,
+    // WM_LBUTTONDBLCLK and PumpPendingClick.
+    bool pendingClick = false;
+    ULONGLONG pendingClickAt = 0;
+    int pendingKind = -1; // transport action kind, -1 = body click
+    bool pendingExpand = false; // body click: expanded state desired
+    POINT pendingPoint{}; // screen cursor at the deferred click
+    // Third click of a triple-click sequence (arriving right after a
+    // DBLCLK at the same spot) is swallowed rather than firing whatever
+    // action the recentered pill put under the cursor.
+    bool pressSwallowed = false;
+    ULONGLONG swallowUntil = 0;
+    POINT swallowPoint{};
 
     bool inside = false;
     POINT lastCursor{};
@@ -281,6 +297,7 @@ int S(int value) {
 // Forward declarations for the module services below.
 RECT MonitorRect();
 void Expand(bool pin);
+void PumpPendingClick(bool force);
 void StartTimerMinutes(int minutes);
 void StartCustomTimerMs(ULONGLONG ms);
 
@@ -2323,6 +2340,10 @@ void RefreshMusic() {
 void OnAnimTick() {
     ULONGLONG now = GetTickCount64();
 
+    // Fire a deferred body/transport click once its double-click window
+    // has expired without a DBLCLK arriving (see WM_LBUTTONUP).
+    PumpPendingClick(false);
+
     // Stay above every other topmost window: re-assert z-order periodically
     // (other apps going topmost would otherwise stack above the island).
     static ULONGLONG lastTopmost = 0;
@@ -2916,6 +2937,40 @@ void HandleClick(Hit hit) {
     if (hit == Hit::Body) BodyToggle();
 }
 
+// Execute a deferred body/transport click (scheduled on button-up): at
+// expiry, or immediately when forced (a fresh press landed elsewhere, so
+// the pending click is a real single click whose slot is about to be
+// reused). Body clicks restore the expanded state desired at click time
+// (hover-peek may already have done it — then this is a no-op); transport
+// clicks resolve against the current actions, falling back to the media
+// command directly if the layout changed underneath.
+void PumpPendingClick(bool force) {
+    if (!g_notch.pendingClick) return;
+    if (!force && GetTickCount64() < g_notch.pendingClickAt) return;
+    int kind = g_notch.pendingKind;
+    bool wantExpand = g_notch.pendingExpand;
+    g_notch.pendingClick = false;
+    g_notch.pendingKind = -1;
+    if (kind >= 0) {
+        for (int i = 0; i < static_cast<int>(g_notch.actions.size()); ++i) {
+            if (g_notch.actions[static_cast<size_t>(i)].kind == kind) {
+                HandleAction(i);
+                return;
+            }
+        }
+        SendMediaCommand(kind == A_Prev ? 0 : kind == A_Next ? 2 : 1);
+        return;
+    }
+    if (wantExpand && !g_notch.expanded) {
+        Expand(true);
+    } else if (!wantExpand && g_notch.expanded) {
+        g_notch.restCompact = true;
+        g_notch.pinned = false;
+        g_notch.pinnedOutsideSince = 0;
+        Collapse();
+    }
+}
+
 
 LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
@@ -3080,6 +3135,36 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             }
             if (!keep) EndClipEdit(true);
         }
+        // Triple-click tail: swallow the click following a DBLCLK at the
+        // same spot within the double-click interval.
+        g_notch.pressSwallowed = false;
+        if (g_notch.swallowUntil) {
+            bool inWindow = GetTickCount64() <= g_notch.swallowUntil;
+            g_notch.swallowUntil = 0;
+            if (inWindow) {
+                POINT cur{};
+                GetCursorPos(&cur);
+                int tolX = std::max(2, GetSystemMetrics(SM_CXDOUBLECLK) / 2);
+                int tolY = std::max(2, GetSystemMetrics(SM_CYDOUBLECLK) / 2);
+                if (std::abs(cur.x - g_notch.swallowPoint.x) <= tolX &&
+                    std::abs(cur.y - g_notch.swallowPoint.y) <= tolY) {
+                    g_notch.pressSwallowed = true;
+                }
+            }
+        }
+        // A fresh press far from a still-deferred click flushes that click
+        // now (two fast single clicks at different spots); a press at the
+        // same spot is the second half of a double-click — leave the
+        // pending click for the imminent DBLCLK to cancel.
+        if (g_notch.pendingClick && !g_notch.pressSwallowed) {
+            POINT cur{};
+            GetCursorPos(&cur);
+            int tolX = std::max(2, GetSystemMetrics(SM_CXDOUBLECLK) / 2);
+            int tolY = std::max(2, GetSystemMetrics(SM_CYDOUBLECLK) / 2);
+            bool sameSpot = std::abs(cur.x - g_notch.pendingPoint.x) <= tolX &&
+                            std::abs(cur.y - g_notch.pendingPoint.y) <= tolY;
+            if (!sameSpot) PumpPendingClick(true);
+        }
         g_notch.pressActive = true;
         g_notch.dragging = false;
         g_notch.pressHit = HitTest(point);
@@ -3119,7 +3204,12 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_LBUTTONUP: {
         if (g_notch.pressActive) {
             ReleaseCapture();
-            if (g_notch.scrubbing) {
+            if (g_notch.pressSwallowed) {
+                // Triple-click tail (see WM_LBUTTONDOWN): drop the
+                // seek/action entirely instead of firing whatever the
+                // recentered pill placed under the cursor.
+                g_notch.scrubbing = false;
+            } else if (g_notch.scrubbing) {
                 g_notch.scrubbing = false;
                 std::int64_t dur = g_notch.music.dispDurationTicks
                                        ? g_notch.music.dispDurationTicks
@@ -3149,13 +3239,39 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             } else if (g_notch.pressAction >= 0) {
                 POINT upPoint{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                 if (HitTestActionIndex(upPoint) == g_notch.pressAction) {
-                    HandleAction(g_notch.pressAction);
+                    int kind = g_notch.actions[static_cast<size_t>(g_notch.pressAction)].kind;
+                    if (kind == A_Prev || kind == A_Play || kind == A_Next) {
+                        // Defer transport clicks past the double-click
+                        // window: a second press at this spot turns the
+                        // gesture into a double-click (center), which
+                        // cancels this instead of pausing/skipping twice
+                        // against the recentered layout. PumpPendingClick
+                        // fires it when the window expires.
+                        g_notch.pendingClick = true;
+                        g_notch.pendingKind = kind;
+                        g_notch.pendingClickAt = GetTickCount64() +
+                            std::max(200u, GetDoubleClickTime());
+                        GetCursorPos(&g_notch.pendingPoint);
+                    } else {
+                        HandleAction(g_notch.pressAction);
+                    }
                 }
+            } else if (g_notch.pressHit == Hit::Body) {
+                // Defer the body toggle the same way, remembering the
+                // expanded state this click wants (hover-peek may reach
+                // it first; PumpPendingClick then no-ops).
+                g_notch.pendingClick = true;
+                g_notch.pendingKind = -1;
+                g_notch.pendingExpand = !g_notch.expanded;
+                g_notch.pendingClickAt = GetTickCount64() +
+                    std::max(200u, GetDoubleClickTime());
+                GetCursorPos(&g_notch.pendingPoint);
             } else {
                 HandleClick(g_notch.pressHit);
             }
             g_notch.pressActive = false;
             g_notch.pressAction = -1;
+            g_notch.pressSwallowed = false;
             g_notch.clipDrag = false;
             g_notch.dragging = false;
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -3317,11 +3433,34 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     }
 
     case WM_LBUTTONDBLCLK: {
+        // Double-click is the center gesture only: cancel the deferred
+        // first click and the in-progress second press so neither
+        // constituent click fires. (Previously the first click paused /
+        // toggled immediately, this handler then jumped the pill to the
+        // center mid-press, and the second button-up fired whatever
+        // action the recentered layout had put under the cursor — e.g.
+        // Next.) A third click right after (triple-click) is swallowed
+        // via pressSwallowed on its button-down.
+        g_notch.pendingClick = false;
+        g_notch.pendingKind = -1;
+        if (g_notch.pressActive) ReleaseCapture();
+        g_notch.pressActive = false;
+        g_notch.pressAction = -1;
+        g_notch.pressHit = Hit::None;
+        g_notch.scrubbing = false;
+        g_notch.dragging = false;
+        g_notch.clipDrag = false;
+        POINT cur{};
+        GetCursorPos(&cur);
+        g_notch.swallowPoint = cur;
+        g_notch.swallowUntil = GetTickCount64() +
+            std::max(200u, GetDoubleClickTime());
         g_notch.posFrac = 0.5;
         PositionNotch(g_notch.curW, g_notch.curH);
         if (g_notch.appWindow) {
             PostMessageW(g_notch.appWindow, WM_APP_NOTCHMOVED, 500, 0);
         }
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
 
