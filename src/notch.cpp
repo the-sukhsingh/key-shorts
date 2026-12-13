@@ -35,7 +35,7 @@ constexpr UINT kNotchInputDone = WM_APP + 12;
 constexpr wchar_t kInputClass[] = L"KeyShortsNotchInput";
 
 // Home panel and backing surface, logical (96-DPI) units.
-constexpr int kPanelW = 460;
+constexpr int kPanelW = 400;
 constexpr int kPanelH = 154;
 constexpr int kCollapsedH = 34; // compact pill height: room for 24px artwork + type
 
@@ -176,7 +176,6 @@ struct Notch {
     HFONT calmMetaBold = nullptr;
     int clipFilter = 0; // 0 all, 1 pinned, 2 text, 3 images, 4 files
     std::wstring clipSearch;
-    ULONGLONG clipToastUntil = 0;
     int clipMaxScroll = 0;
 
     std::vector<CountdownTimer> timers;
@@ -503,7 +502,6 @@ void EndClipEdit(bool commit) {
                     g_notch.clips.erase(g_notch.clips.begin() + rm);
                 }
                 SaveNotchData();
-                g_notch.clipToastUntil = GetTickCount64() + 1800;
             }
         }
     } else if (g_notch.clipEditSearch) {
@@ -802,25 +800,17 @@ struct SizeWH {
 
 struct CompactInfo {
     int kind = 9; // 1 timer done, 2 alarm, 3 music playing, 4 timer,
-                  // 5 focus, 6 stopwatch, 7 music paused, 9 idle, 10 copied toast
+                  // 5 focus, 6 stopwatch, 7 music paused, 9 idle
     std::wstring text;
     std::wstring timerText;
     bool art = false;
     bool eq = false;
     bool dot = false;
-    bool tick = false; // drawn checkmark icon (clipboard toast)
     COLORREF dotColor = RGB(0x5B, 0x8D, 0xEF);
 };
 
-CompactInfo GetCompactInfo(bool ignoreToast = false) {
+CompactInfo GetCompactInfo() {
     CompactInfo info;
-    if (!ignoreToast && GetTickCount64() < g_notch.clipToastUntil) {
-        info.kind = 10;
-        info.tick = true;
-        info.dotColor = RGB(0x35, 0xD4, 0x61);
-        info.text = L"Copied";
-        return info;
-    }
     if (g_notch.ringingAlarm >= 0) {
         info.kind = 2;
         info.dot = true;
@@ -974,7 +964,7 @@ HRGN ShapeRegion(int w, int h, int rTop, int rBottom, int dilate) {
 }
 
 double ExpandedWidth() {
-    return static_cast<double>(S(460));
+    return static_cast<double>(S(400));
 }
 
 SizeWH ExpandedSize() {
@@ -1240,25 +1230,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
                        g_notch.calmMetaBold, g_notch.cText, 1);
         return;
     }
-    if (info.tick) {
-        // Badge tick: filled green circle with a white check drawn inside.
-        int r = S(10);
-        int bcx = x + r;
-        theme::FillEllipse(dc, RECT{bcx - r, cy - r, bcx + r, cy + r}, info.dotColor);
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::Pen pen(ToGdiColor(RGB(255, 255, 255)),
-                         static_cast<Gdiplus::REAL>(std::max(2, S(2))));
-        pen.SetStartCap(Gdiplus::LineCapRound);
-        pen.SetEndCap(Gdiplus::LineCapRound);
-        pen.SetLineJoin(Gdiplus::LineJoinRound);
-        Gdiplus::PointF p1(static_cast<Gdiplus::REAL>(bcx - S(4)), static_cast<Gdiplus::REAL>(cy + S(1)));
-        Gdiplus::PointF p2(static_cast<Gdiplus::REAL>(bcx - S(1)), static_cast<Gdiplus::REAL>(cy + S(4)));
-        Gdiplus::PointF p3(static_cast<Gdiplus::REAL>(bcx + S(5)), static_cast<Gdiplus::REAL>(cy - S(4)));
-        g.DrawLine(&pen, p1, p2);
-        g.DrawLine(&pen, p2, p3);
-        x += S(20) + S(10);
-    } else if (info.dot) {
+    if (info.dot) {
         int dotR = S(3);
         theme::FillEllipse(dc, RECT{x, cy - dotR, x + dotR * 2, cy + dotR}, info.dotColor);
         x += S(16);
@@ -2506,7 +2478,7 @@ void OnAnimTick() {
                       (!g_notch.expanded && g_notch.music.playing &&
                        g_notch.music.hasSession && !g_notch.music.title.empty()) ||
                       (!g_notch.expanded && SoonestTimerIndex() >= 0) ||
-                      (!g_notch.expanded && GetTickCount64() < g_notch.clipToastUntil) ||
+
                       (!g_notch.expanded && (g_notch.focusRunning || g_notch.swRunning));
     if (needsPaint) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
 }
@@ -2802,7 +2774,6 @@ void HandleAction(int index) {
         else copied = CopyTextToClipboard(c.text);
         if (copied) {
             g_notch.clipPreview = a.param;
-            g_notch.clipToastUntil = GetTickCount64() + 1200;
             if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
         }
         return;
@@ -3194,7 +3165,6 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                 g_notch.clips.erase(g_notch.clips.begin() + dupAt);
                 g_notch.clips.insert(g_notch.clips.begin(), std::move(dup));
                 SaveNotchData();
-                g_notch.clipToastUntil = GetTickCount64() + 1800;
             } else {
                 g_notch.clips.insert(g_notch.clips.begin(), std::move(item));
                 while (g_notch.clips.size() > 50) {
@@ -3206,7 +3176,6 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                     g_notch.clips.erase(g_notch.clips.begin() + rm);
                 }
                 SaveNotchData();
-                g_notch.clipToastUntil = GetTickCount64() + 1800;
             }
         }
         InvalidateRect(hwnd, nullptr, FALSE);
