@@ -1556,11 +1556,14 @@ void PaintHome(HDC dc, int width, int height) {
         RECT filled = progress;
         filled.right = progress.left + static_cast<int>((progress.right - progress.left) * drawFrac);
         if (filled.right > filled.left) {
-            theme::FillRound(dc, filled, S(2), tintMid);
+            COLORREF fill = g_notch.music.hasTint
+                                ? LerpColor(tintMid, RGB(0xE8, 0xEA, 0xEC), 0.55)
+                                : tintMid;
+            theme::FillRound(dc, filled, S(2), fill);
         }
     }
-    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmTime, tintMid, 0);
-    DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmTime, tintMid, 2);
+    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmTime, g_notch.cSecondary, 0);
+    DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmTime, g_notch.cSecondary, 2);
 
     // Grouped transport cluster: three softly shaded circular controls with
     // a slightly stronger primary play/pause button.
@@ -1585,15 +1588,15 @@ void PaintHome(HDC dc, int width, int height) {
                                   : (hot ? RGB(0x20, 0x21, 0x23) : RGB(0x16, 0x17, 0x19));
         COLORREF edge = g_notch.cHairline;
         if (shown && g_notch.music.hasTint) {
-            double topMix = primary ? 0.26 : 0.16;
-            double bottomMix = primary ? 0.16 : 0.10;
+            double topMix = primary ? 0.10 : 0.06;
+            double bottomMix = primary ? 0.07 : 0.04;
             if (hot) {
-                topMix += 0.06;
-                bottomMix += 0.05;
+                topMix += 0.03;
+                bottomMix += 0.02;
             }
             top = LerpColor(top, g_notch.music.tintBright, topMix);
             bottom = LerpColor(bottom, g_notch.music.tintMid, bottomMix);
-            edge = LerpColor(edge, g_notch.music.tintMid, 0.30);
+            edge = LerpColor(edge, g_notch.music.tintMid, 0.15);
         }
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -1605,8 +1608,7 @@ void PaintHome(HDC dc, int width, int height) {
         g.FillPath(&brush, &path);
         Gdiplus::Pen pen(ToGdiColor(edge), 1.0f);
         g.DrawPath(&pen, &path);
-        COLORREF fg = shown ? (primary || hot ? g_notch.cText : g_notch.cSecondary)
-                            : g_notch.cMuted;
+        COLORREF fg = shown ? g_notch.cText : g_notch.cMuted;
         DrawTransportGlyph(dc, r, glyph, fg);
     };
     drawControl(prevR, A_Prev, 0, false);
