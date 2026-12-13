@@ -1048,6 +1048,17 @@ void DrawTransportGlyph(HDC dc, const RECT& rect, int kind, COLORREF color) {
     int cx = (rect.left + rect.right) / 2;
     int cy = (rect.top + rect.bottom) / 2;
     int halfH = S(7);
+    if (kind == 4) {
+        const int barW = S(12), barH = S(2), gap = S(3);
+        const int totalH = barH * 3 + gap * 2;
+        int y = cy - totalH / 2;
+        for (int i = 0; i < 3; ++i) {
+            theme::FillRound(dc, RECT{cx - barW / 2, y, cx + barW / 2, y + barH},
+                             std::max(1, barH / 2), color);
+            y += barH + gap;
+        }
+        return;
+    }
     if (kind == 2) {
         int barW = S(3);
         int gap = S(3);
@@ -1551,27 +1562,40 @@ void PaintHome(HDC dc, int width, int height) {
     DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmMeta, tintMid, 0);
     DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMeta, tintMid, 2);
 
-    // Grouped transport cluster: list . prev . play . next.
-    int playSize = S(40), sideSize = S(32), iconSize = S(28);
-    int gapA = S(16), gapB = S(26);
-    int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize;
-    int gx = (width - totalW) / 2;
-    int cyBase = height - S(12) - playSize;
-    RECT listR{gx, cyBase + S(6), gx + iconSize, cyBase + S(6) + iconSize};
-    RECT prevR{listR.right + gapA, cyBase + S(4), listR.right + gapA + sideSize, cyBase + S(4) + sideSize};
-    RECT playR{prevR.right + gapB, cyBase, prevR.right + gapB + playSize, cyBase + playSize};
-    RECT nextR{playR.right + gapB, cyBase + S(4), playR.right + gapB + sideSize, cyBase + S(4) + sideSize};
-    DrawNotchLabel(dc, L"\x2630", listR, g_notch.calmBody, g_notch.cSecondary, 1);
-    RegAction(listR, A_OpenMain, 0);
-    {
-        int i1 = RegAction(prevR, A_Prev, 0);
-        DrawTransportGlyph(dc, PressShrink(prevR, i1), 0, shown ? g_notch.cText : g_notch.cMuted);
-        int i2 = RegAction(playR, A_Play, 0);
-        DrawTransportGlyph(dc, PressShrink(playR, i2), g_notch.music.playing ? 2 : 1,
-                           shown ? g_notch.cText : g_notch.cMuted);
-        int i3 = RegAction(nextR, A_Next, 0);
-        DrawTransportGlyph(dc, PressShrink(nextR, i3), 3, shown ? g_notch.cText : g_notch.cMuted);
-    }
+    // Grouped transport cluster: quiet circular secondary buttons around a
+    // single bright primary play/pause button.
+    const int playSize = S(44), sideSize = S(36), iconSize = S(36);
+    const int gapA = S(18), gapB = S(24);
+    const int totalW = iconSize + gapA + sideSize + gapB + playSize + gapB + sideSize;
+    const int gx = (width - totalW) / 2;
+    const int controlCY = height - S(12) - playSize / 2;
+    RECT listR{gx, controlCY - iconSize / 2, gx + iconSize,
+               controlCY - iconSize / 2 + iconSize};
+    RECT prevR{listR.right + gapA, controlCY - sideSize / 2,
+               listR.right + gapA + sideSize, controlCY - sideSize / 2 + sideSize};
+    RECT playR{prevR.right + gapB, controlCY - playSize / 2,
+               prevR.right + gapB + playSize, controlCY - playSize / 2 + playSize};
+    RECT nextR{playR.right + gapB, controlCY - sideSize / 2,
+               playR.right + gapB + sideSize, controlCY - sideSize / 2 + sideSize};
+    auto drawControl = [&](const RECT& rect, int action, int glyph, bool primary) {
+        int idx = RegAction(rect, action, 0);
+        RECT r = PressShrink(rect, idx);
+        bool hot = idx == g_notch.hoverAction;
+        COLORREF bg = primary
+                          ? (shown ? (hot ? RGB(0xE2, 0xE2, 0xE6) : RGB(0xF5, 0xF5, 0xF7))
+                                   : RGB(0x19, 0x19, 0x1B))
+                          : (hot ? RGB(0x27, 0x27, 0x2A) : RGB(0x19, 0x19, 0x1B));
+        theme::FillEllipse(dc, r, bg);
+        theme::StrokeRound(dc, r, (r.bottom - r.top) / 2, g_notch.cHairline, 1.0f);
+        COLORREF fg = primary && shown ? RGB(0x12, 0x12, 0x14)
+                                       : (shown ? (hot ? g_notch.cText : g_notch.cSecondary)
+                                                : g_notch.cMuted);
+        DrawTransportGlyph(dc, r, glyph, fg);
+    };
+    drawControl(listR, A_OpenMain, 4, false);
+    drawControl(prevR, A_Prev, 0, false);
+    drawControl(playR, A_Play, g_notch.music.playing ? 2 : 1, true);
+    drawControl(nextR, A_Next, 3, false);
 }
 
 
