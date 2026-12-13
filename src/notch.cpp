@@ -1746,7 +1746,9 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         const int oy = -2 + inset;
         const int ow = std::max(1, static_cast<int>(rc.right) - inset * 2);
         const int oh = std::max(1, static_cast<int>(rc.bottom) + 2 - inset * 2);
-        const int flare = std::max(0, topRadius - inset);
+        // Clamp the flare so the corner curves end at the surface's top
+        // corners instead of leaving the surface and appearing cut off.
+        const int flare = std::min(std::max(0, topRadius - inset), inset);
         int rb = std::max(0, std::min(std::max(1, radius - inset), std::min(ow, oh)));
         if (rb > ow / 2) rb = ow / 2;
         int fy = std::min(S(26), std::max(0, oh - rb));
