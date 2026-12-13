@@ -1545,7 +1545,7 @@ void PaintHome(HDC dc, int width, int height) {
     std::int64_t drawPos = g_notch.scrubbing
                                ? static_cast<std::int64_t>(g_notch.scrubFrac * static_cast<double>(dur))
                                : pos;
-    int progY = artY + artSize + S(18);
+    int progY = artY + artSize + S(12);
     RECT elapsedR{pad, progY - S(3), pad + S(64), progY + S(13)};
     RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
     RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
@@ -1565,7 +1565,7 @@ void PaintHome(HDC dc, int width, int height) {
     // Grouped transport cluster: three softly shaded circular controls with
     // a slightly stronger primary play/pause button.
     const int playSize = S(44), sideSize = S(36);
-    const int controlGap = S(34);
+    const int controlGap = S(20);
     const int totalW = sideSize + controlGap + playSize + controlGap + sideSize;
     const int gx = (width - totalW) / 2;
     const int controlCY = height - S(12) - playSize / 2;
