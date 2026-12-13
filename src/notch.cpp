@@ -1810,11 +1810,11 @@ void PresentFrame(int w, int h) {
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
 
-    // Three-sided outline just outside the pill boundary, drawn on the
+    // Three-sided outline centered on the pill boundary, drawn on the
     // larger backing surface so no part of it is clipped by the pill edge.
     // The flush top edge is intentionally left unstroked.
     {
-        const int out = std::max(1, S(1));
+        const int out = 0;
         const int x0 = offsetX - out;
         const int x1 = offsetX + w + out;
         const int y1 = h + out;
