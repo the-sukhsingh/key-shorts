@@ -2207,6 +2207,16 @@ void PaintClipboard(HDC dc, int width, int height) {
             g.FillPath(&brush, &star);
         }
         if (hot) DrawNotchLabel(dc, L"\xD7", del, g_notch.calmBody, g_notch.cMuted, 1);
+        bool justCopied = g_notch.clipPreview == i;
+        if (ActionHot(A_ClipCopy, i) || justCopied) {
+            const wchar_t* copyLabel = justCopied ? L"Copied" : L"Copy";
+            const int chipW = justCopied ? S(48) : S(40);
+            RECT copyChip{preview.right - chipW - S(5), preview.top + S(4),
+                          preview.right - S(5), preview.top + S(4) + S(18)};
+            theme::FillRound(dc, copyChip, S(6), RGB(0x0B, 0x0C, 0x0F));
+            DrawNotchLabel(dc, copyLabel, copyChip, g_notch.calmMetaBold,
+                           RGB(0xF0, 0xF0, 0xF2), 1);
+        }
         RegAction(card, A_ClipCopy, i);
         RegAction(pin, A_ClipPin, i);
         RegAction(del, A_ClipDel, i);
@@ -3496,11 +3506,16 @@ void HandleAction(int index) {
         break;
     case A_ClipCopy: {
         if (a.param < 0 || a.param >= static_cast<int>(g_notch.clips.size())) return;
-        g_notch.clipPreview = a.param;
         ClipItem& c = g_notch.clips[static_cast<size_t>(a.param)];
-        if (c.kind == 1) CopyImageFileToClipboard(c.text);
-        else if (c.kind == 2) CopyFilesToClipboard({c.text});
-        else CopyTextToClipboard(c.text);
+        bool copied = false;
+        if (c.kind == 1) copied = CopyImageFileToClipboard(c.text);
+        else if (c.kind == 2) copied = CopyFilesToClipboard({c.text});
+        else copied = CopyTextToClipboard(c.text);
+        if (copied) {
+            g_notch.clipPreview = a.param;
+            g_notch.clipToastUntil = GetTickCount64() + 1200;
+            if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
+        }
         return;
     }
     case A_ClipPin:
