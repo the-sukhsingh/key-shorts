@@ -2438,6 +2438,19 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         DrawChrome(memory, rc.right);
     }
 
+    // A restrained silhouette stroke separates the island from dark windows
+    // without adding a shadow or changing the content surfaces.
+    {
+        Gdiplus::Graphics g(memory);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::GraphicsPath outline;
+        AddNotchPath(outline, 0, -2, rc.right, rc.bottom + 2, topRadius, radius);
+        Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
+                         static_cast<Gdiplus::REAL>(std::max(1, S(1))));
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawPath(&pen, &outline);
+    }
+
     RestoreDC(memory, saved);
     DeleteObject(clip);
 
