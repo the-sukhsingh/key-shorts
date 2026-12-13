@@ -1736,17 +1736,53 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         PaintHome(memory, rc.right, rc.bottom);
     }
 
-    // A restrained silhouette stroke separates the island from dark windows
-    // without adding a shadow or changing the content surfaces.
+    // A restrained three-sided silhouette stroke separates the island from
+    // dark windows without stroking the flush top edge or adding a shadow.
     {
         Gdiplus::Graphics g(memory);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::GraphicsPath outline;
         const int inset = std::max(2, S(1));
-        AddNotchPath(outline, inset, inset,
-                     std::max(1, static_cast<int>(rc.right) - inset * 2),
-                     std::max(1, static_cast<int>(rc.bottom) - inset * 2),
-                     std::max(0, topRadius - inset), std::max(1, radius - inset));
+        const int ox = inset;
+        const int oy = -2 + inset;
+        const int ow = std::max(1, static_cast<int>(rc.right) - inset * 2);
+        const int oh = std::max(1, static_cast<int>(rc.bottom) + 2 - inset * 2);
+        const int flare = std::max(0, topRadius - inset);
+        int rb = std::max(0, std::min(std::max(1, radius - inset), std::min(ow, oh)));
+        if (rb > ow / 2) rb = ow / 2;
+        int fy = std::min(S(26), std::max(0, oh - rb));
+        Gdiplus::GraphicsPath outline;
+        outline.StartFigure();
+        if (flare > 0 && fy > 0) {
+            outline.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow + flare),
+                                              static_cast<Gdiplus::REAL>(oy)),
+                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow + flare * 0.25f),
+                                              static_cast<Gdiplus::REAL>(oy)),
+                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow),
+                                              static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
+                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow),
+                                              static_cast<Gdiplus::REAL>(oy + fy)));
+        } else {
+            outline.AddLine(Gdiplus::Point(ox + ow, oy), Gdiplus::Point(ox + ow, oy + fy));
+        }
+        outline.AddLine(ox + ow, oy + fy, ox + ow, oy + oh - rb);
+        if (rb > 0) {
+            outline.AddArc(ox + ow - 2 * rb, oy + oh - 2 * rb, 2 * rb, 2 * rb, 0, 90);
+            outline.AddLine(ox + ow - rb, oy + oh, ox + rb, oy + oh);
+            outline.AddArc(ox, oy + oh - 2 * rb, 2 * rb, 2 * rb, 90, 90);
+        } else {
+            outline.AddLine(ox + ow, oy + oh, ox, oy + oh);
+        }
+        outline.AddLine(ox, oy + oh - rb, ox, oy + fy);
+        if (flare > 0 && fy > 0) {
+            outline.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
+                                              static_cast<Gdiplus::REAL>(oy + fy)),
+                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
+                                              static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
+                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare * 0.25f),
+                                              static_cast<Gdiplus::REAL>(oy)),
+                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare),
+                                              static_cast<Gdiplus::REAL>(oy)));
+        }
         Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
                          static_cast<Gdiplus::REAL>(std::max(1, S(1))));
         pen.SetLineJoin(Gdiplus::LineJoinRound);
