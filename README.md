@@ -12,28 +12,12 @@ Built with pure Win32 and a low-level keyboard hook so it stays out of the way: 
 - **Key remapping** - turn any key into any other key or key combination (hold-through, so modifiers work).
 - **Macros** - send text and special keys with `{WAIT}`, `{CTRL DOWN}`, and similar tokens.
 - **Repeat while held** for macro rules.
-- **Notch** - a Dynamic Island-style pill on the primary display, always on the desktop even when the main window is in the tray. Redesigned as a modular island with a tab bar (tooltips on hover) and a Home launcher with widget cards (clock, weather, next event, now playing). Tabs, all data stored locally in `%APPDATA%\KeyShorts\notch_data.txt`:
-  - **Music** - media session with artwork-tinted gradient, seekable progress, and transport controls.
+- **Notch** - a Dynamic Island-style pill on the primary display, always on the desktop even when the main window is in the tray. Three screens, switched from the nav cluster at the top-left; all notch data is stored locally in `%APPDATA%\KeyShorts\notch_data.txt`:
+  - **Home (music)** - now-playing media session with artwork-tinted gradient, seekable progress, and prev/play-pause/next transport controls.
+  - **Clipboard** - text, image, and file-copy history with search and All/Pinned/Text/Images/Files filters (latest first, pinned items survive Clear); click to copy again, plus inline add-text.
   - **Timer** - multiple countdowns (presets + custom), stopwatch, Pomodoro focus/break cycles, and daily alarms with snooze/dismiss.
-  - **Clipboard** - text, image, and file-copy history (latest first, pinned items survive Clear); click to copy again.
-  - **Files** - drop files on the island to park them in a tray; open the file or its folder later.
-  - **Plan** - tasks (tick off), notes (click to copy), and events in plain words ("18:30 Dentist", "tomorrow 9:00 Standup").
-  - **Weather** - current conditions via Open-Meteo (free, no key), auto-located by IP or set your own city.
-  - **Volume** - WASAPI mixer: master volume/mute plus per-app session sliders.
-  - **Agents** - coding-agent status over a local HTTP server (see below); "waiting" auto-opens the island.
-  - **Translate** - English to 11 languages (free MyMemory), tap the language to cycle.
-  - **Camera** - Media Foundation preview that stays on your PC; Capture saves a PNG to the KeyShorts AppData folder.
-  - **Shortcuts** - island hotkeys and gestures. **Settings** - dark/light theme, four performance levels (Best/Balanced/Light/Still), 12 UI languages, fullscreen-hide, and compact-pill widgets (clock/weather/next event/music).
 
-  Compact resting pill shows a live-activity priority (agent waiting > alarm > timer done > playing music > soonest timer > focus/stopwatch > next event > clock/weather). Click to toggle compact-rest, proximity expands on hover-dwell, wheel over the tab bar flips screens, wheel over a list scrolls it. Drag along the top edge to reposition (double-click or tray "Center notch" resets); position saves in `notch_position`. Hotkeys: **Alt+Space** opens the island launcher, **Ctrl+Alt+Shift+I** hides/shows it (also in the tray menu). The island hides automatically over fullscreen games/films (Settings toggle).
-
-  Coding agents can post status to the island's local server (127.0.0.1 only, nothing leaves the PC):
-
-  ```powershell
-  curl -X POST http://127.0.0.1:47831/agent -H "Content-Type: application/json" -d "{\"agent\":\"Claude Code\",\"status\":\"waiting\",\"title\":\"session\",\"message\":\"Allow npm test?\"}"
-  ```
-
-  `status` is `working`, `waiting`, `done`, or `error`; `waiting`/permission statuses auto-expand the island and pin it briefly.
+  Compact resting pill shows a live-activity priority (copied toast > alarm > timer done > playing music > soonest timer > focus/stopwatch > paused music > clock). Click to toggle compact-rest, proximity expands on hover-dwell, wheel over the tab bar flips screens, wheel over the clipboard strip scrolls it. Drag along the top edge to reposition (double-click or tray "Center notch" resets); position saves in `notch_position`. Hotkeys: **Alt+Space** opens the island, **Ctrl+Alt+Shift+I** hides/shows it (also in the tray menu). The island hides automatically over fullscreen games/films.
 - **Master enable switch**, **run at startup**, and **tray** operation.
 - **Human-editable config** at `%APPDATA%\KeyShorts\config.ini`.
 - **Tiny footprint**: native Win32, single-digit MB private memory, no runtime.
