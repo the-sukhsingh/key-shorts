@@ -1764,18 +1764,25 @@ void PaintHome(HDC dc, int width, int height) {
 
 
 
+void PaintPanelCanvas(HDC dc, int width, int height) {
+    Gdiplus::Graphics g(dc);
+    Gdiplus::LinearGradientBrush bg(Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
+                                    ToGdiColor(RGB(0x15, 0x16, 0x18)),
+                                    ToGdiColor(RGB(0x09, 0x0A, 0x0C)));
+    const Gdiplus::Color stops[3] = {ToGdiColor(RGB(0x15, 0x16, 0x18)),
+                                     ToGdiColor(RGB(0x10, 0x11, 0x13)),
+                                     ToGdiColor(RGB(0x09, 0x0A, 0x0C))};
+    const Gdiplus::REAL positions[3] = {0.0f, 0.52f, 1.0f};
+    bg.SetInterpolationColors(stops, positions, 3);
+    g.FillRectangle(&bg, 0, 0, width, height);
+}
+
 void PaintTimer(HDC dc, int width, int height) {
     const int pad = S(18);
     const int bottom = height - S(12);
     const int modeY = S(40);
     const int modeH = S(24);
-    {
-        Gdiplus::Graphics g(dc);
-        Gdiplus::LinearGradientBrush bg(
-            Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
-            ToGdiColor(RGB(0x0B, 0x0B, 0x0C)), ToGdiColor(RGB(0x10, 0x10, 0x11)));
-        g.FillRectangle(&bg, 0, 0, width, height);
-    }
+    PaintPanelCanvas(dc, width, height);
     {
         const wchar_t* labels[4] = {L"Countdown", L"Stopwatch", L"Focus", L"Alarms"};
         RECT track{pad, modeY, width - pad, modeY + modeH};
@@ -1950,13 +1957,7 @@ void PaintClipboard(HDC dc, int width, int height) {
     const int bottom = height - S(12);
     const int headerY = S(5);
     const int contentY = S(42);
-    {
-        Gdiplus::Graphics g(dc);
-        Gdiplus::LinearGradientBrush bg(
-            Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
-            ToGdiColor(RGB(0x0B, 0x0B, 0x0C)), ToGdiColor(RGB(0x10, 0x10, 0x11)));
-        g.FillRectangle(&bg, 0, 0, width, height);
-    }
+    PaintPanelCanvas(dc, width, height);
 
     std::vector<int> idxs;
     for (int i = 0; i < static_cast<int>(g_notch.clips.size()); ++i) {
