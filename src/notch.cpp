@@ -2326,10 +2326,12 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         bool musicAmbient = g_notch.screen == SCR_HOME ||
                             (g_notch.transitioning && g_notch.transFrom == SCR_HOME);
         if (musicAmbient && g_notch.music.hasTint) {
-            COLORREF topC = LerpColor(g_notch.music.tintTop, g_notch.cPillTop, 1.0 - f);
-            topC = LerpColor(topC, RGB(0, 0, 0), 0.45);
-            COLORREF botC = LerpColor(g_notch.music.tintBottom, g_notch.cPillBottom, 1.0 - f * 0.92);
-            botC = LerpColor(botC, RGB(0, 0, 0), 0.6);
+            // Keep a visible trace of the album palette in the compact pill;
+            // increase it gently as the surface expands.
+            const double topTint = 0.36 + 0.19 * f;
+            const double bottomTint = 0.22 + 0.15 * f;
+            COLORREF topC = LerpColor(g_notch.cPillTop, g_notch.music.tintTop, topTint);
+            COLORREF botC = LerpColor(g_notch.cPillBottom, g_notch.music.tintBottom, bottomTint);
             Gdiplus::LinearGradientBrush gradient(
                 Gdiplus::PointF(0.0f, 0.0f),
                 Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(rc.bottom)), ToGdiColor(topC),
