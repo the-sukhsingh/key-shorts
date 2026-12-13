@@ -1769,8 +1769,13 @@ void PaintTimer(HDC dc, int width, int height) {
     const int bottom = height - S(12);
     const int modeY = S(40);
     const int modeH = S(24);
-    const COLORREF canvas = RGB(0x0B, 0x0B, 0x0C);
-    theme::FillSolid(dc, RECT{0, 0, width, height}, canvas);
+    {
+        Gdiplus::Graphics g(dc);
+        Gdiplus::LinearGradientBrush bg(
+            Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
+            ToGdiColor(RGB(0x0B, 0x0B, 0x0C)), ToGdiColor(RGB(0x10, 0x10, 0x11)));
+        g.FillRectangle(&bg, 0, 0, width, height);
+    }
     {
         const wchar_t* labels[4] = {L"Countdown", L"Stopwatch", L"Focus", L"Alarms"};
         RECT track{pad, modeY, width - pad, modeY + modeH};
