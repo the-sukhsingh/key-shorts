@@ -1735,61 +1735,6 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         PaintHome(memory, rc.right, rc.bottom);
     }
 
-    // A restrained three-sided silhouette stroke separates the island from
-    // dark windows without stroking the flush top edge or adding a shadow.
-    {
-        Gdiplus::Graphics g(memory);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        const int inset = std::max(2, S(1));
-        const int ox = inset;
-        const int oy = -2 + inset;
-        const int ow = std::max(1, static_cast<int>(rc.right) - inset * 2);
-        const int oh = std::max(1, static_cast<int>(rc.bottom) + 2 - inset * 2);
-        // Clamp the flare so the corner curves end at the surface's top
-        // corners instead of leaving the surface and appearing cut off.
-        const int flare = std::min(std::max(0, topRadius - inset), inset);
-        int rb = std::max(0, std::min(std::max(1, radius - inset), std::min(ow, oh)));
-        if (rb > ow / 2) rb = ow / 2;
-        int fy = std::min(S(26), std::max(0, oh - rb));
-        Gdiplus::GraphicsPath outline;
-        outline.StartFigure();
-        if (flare > 0 && fy > 0) {
-            outline.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow + flare),
-                                              static_cast<Gdiplus::REAL>(oy)),
-                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow + flare * 0.25f),
-                                              static_cast<Gdiplus::REAL>(oy)),
-                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow),
-                                              static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
-                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + ow),
-                                              static_cast<Gdiplus::REAL>(oy + fy)));
-        } else {
-            outline.AddLine(Gdiplus::Point(ox + ow, oy), Gdiplus::Point(ox + ow, oy + fy));
-        }
-        outline.AddLine(ox + ow, oy + fy, ox + ow, oy + oh - rb);
-        if (rb > 0) {
-            outline.AddArc(ox + ow - 2 * rb, oy + oh - 2 * rb, 2 * rb, 2 * rb, 0, 90);
-            outline.AddLine(ox + ow - rb, oy + oh, ox + rb, oy + oh);
-            outline.AddArc(ox, oy + oh - 2 * rb, 2 * rb, 2 * rb, 90, 90);
-        } else {
-            outline.AddLine(ox + ow, oy + oh, ox, oy + oh);
-        }
-        outline.AddLine(ox, oy + oh - rb, ox, oy + fy);
-        if (flare > 0 && fy > 0) {
-            outline.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
-                                              static_cast<Gdiplus::REAL>(oy + fy)),
-                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
-                                              static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
-                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare * 0.25f),
-                                              static_cast<Gdiplus::REAL>(oy)),
-                              Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare),
-                                              static_cast<Gdiplus::REAL>(oy)));
-        }
-        Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
-                         static_cast<Gdiplus::REAL>(std::max(1, S(1))));
-        pen.SetLineJoin(Gdiplus::LineJoinRound);
-        g.DrawPath(&pen, &outline);
-    }
-
     RestoreDC(memory, saved);
     DeleteObject(clip);
 
@@ -1848,6 +1793,30 @@ void PresentFrame(int w, int h) {
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
 
+    // Three-sided outline just outside the pill boundary, drawn on the
+    // larger backing surface so no part of it is clipped by the pill edge.
+    // The flush top edge is intentionally left unstroked.
+    {
+        const int out = std::max(1, S(1));
+        const int x0 = offsetX - out;
+        const int x1 = offsetX + w + out;
+        const int y1 = h + out;
+        int rb = std::max(1, RadiusFor(static_cast<double>(w), h) + out);
+        if (rb > (x1 - x0) / 2) rb = (x1 - x0) / 2;
+        Gdiplus::Graphics g(g_notch.dibDC);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::GraphicsPath outline;
+        outline.StartFigure();
+        outline.AddLine(x1, 0, x1, y1 - rb);
+        outline.AddArc(x1 - 2 * rb, y1 - 2 * rb, 2 * rb, 2 * rb, 0, 90);
+        outline.AddLine(x1 - rb, y1, x0 + rb, y1);
+        outline.AddArc(x0, y1 - 2 * rb, 2 * rb, 2 * rb, 90, 90);
+        outline.AddLine(x0, y1 - rb, x0, 0);
+        Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
+                         static_cast<Gdiplus::REAL>(std::max(2, S(2))));
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawPath(&pen, &outline);
+    }
     RECT monitor = MonitorRect();
     int monLeft = static_cast<int>(monitor.left);
     int monRight = static_cast<int>(monitor.right);
