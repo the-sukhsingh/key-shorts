@@ -54,11 +54,16 @@ private:
         UINT mods = 0;
         int clicks = 0;
         Job job;
+        // Actual timer ID returned by SetTimer: with a NULL hwnd Windows
+        // ignores the requested ID and assigns its own, so the callback
+        // must look the owner up by this ID, never decode it arithmetically.
+        UINT_PTR timerId = 0;
     };
 
     struct RepeatState {
         bool active = false;
         Job job;
+        UINT_PTR timerId = 0; // actual SetTimer ID (see SpotifyPending)
     };
 
     Engine() = default;

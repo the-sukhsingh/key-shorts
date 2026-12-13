@@ -424,10 +424,14 @@ void Engine::Stop() {
     queueCv_.notify_all();
     if (worker_.joinable()) worker_.join();
 
-    for (auto& repeat : repeats_) repeat.active = false;
+    for (auto& repeat : repeats_) {
+        repeat.active = false;
+        repeat.timerId = 0;
+    }
     for (int vk = 0; vk < 256; ++vk) {
         if (spotifyPending_[vk].active) {
-            KillTimer(nullptr, kSpotifyTimerBase + static_cast<UINT_PTR>(vk));
+            if (spotifyPending_[vk].timerId) KillTimer(nullptr, spotifyPending_[vk].timerId);
+            spotifyPending_[vk].timerId = 0;
             spotifyPending_[vk].active = false;
         }
     }
@@ -442,7 +446,8 @@ int Engine::Reload(const Config& config, bool enabled) {
 
     for (int vk = 0; vk < 256; ++vk) {
         if (spotifyPending_[vk].active) {
-            KillTimer(nullptr, kSpotifyTimerBase + static_cast<UINT_PTR>(vk));
+            if (spotifyPending_[vk].timerId) KillTimer(nullptr, spotifyPending_[vk].timerId);
+            spotifyPending_[vk].timerId = 0;
             spotifyPending_[vk].active = false;
         }
     }
@@ -531,14 +536,18 @@ void Engine::StartRepeat(int vk, const CompiledRule& rule) {
     state.job.args = rule.args;
     state.job.focusExisting = rule.focusExisting;
     state.job.reuseAcrossDesktops = rule.reuseAcrossDesktops;
-    if (SetTimer(nullptr, kRepeatTimerBase + static_cast<UINT_PTR>(vk), 100, &Engine::RepeatTimerProc) == 0) {
+    // Keep the returned ID: NULL-hwnd timers get system-assigned IDs.
+    state.timerId = SetTimer(nullptr, kRepeatTimerBase + static_cast<UINT_PTR>(vk), 100,
+                             &Engine::RepeatTimerProc);
+    if (state.timerId == 0) {
         state.active = false;
     }
 }
 
 void Engine::StopRepeat(int vk) {
     if (!repeats_[vk].active) return;
-    KillTimer(nullptr, kRepeatTimerBase + static_cast<UINT_PTR>(vk));
+    if (repeats_[vk].timerId) KillTimer(nullptr, repeats_[vk].timerId);
+    repeats_[vk].timerId = 0;
     repeats_[vk].active = false;
 }
 
@@ -703,11 +712,16 @@ bool Engine::HandleKey(int msg, const KBDLLHOOKSTRUCT* info) {
 
     if (rule.type == RT_SPOTIFY) {
         DWORD now = GetTickCount();
+        // Gesture window: at least the system double-click time, so a
+        // natural double/triple press counts as one gesture instead of
+        // flushing as separate single toggles.
+        DWORD windowMs = std::max(kSpotifyDoubleMs, static_cast<DWORD>(GetDoubleClickTime()));
         SpotifyPending& pending = spotifyPending_[vk];
         if (pending.active && (pending.vk != vk || pending.mods != mods ||
-                                (now - pending.started) > kSpotifyDoubleMs)) {
+                                (now - pending.started) > windowMs)) {
             // Previous click sequence ended; flush it now.
-            KillTimer(nullptr, kSpotifyTimerBase + static_cast<UINT_PTR>(vk));
+            if (pending.timerId) KillTimer(nullptr, pending.timerId);
+            pending.timerId = 0;
             int action = (pending.clicks >= 3) ? 2 : (pending.clicks == 2 ? 1 : 0);
             pending.job.type = RT_SPOTIFY;
             pending.job.spotifyAction = action;
@@ -728,9 +742,13 @@ bool Engine::HandleKey(int msg, const KBDLLHOOKSTRUCT* info) {
             pending.started = now;
         }
 
-        KillTimer(nullptr, kSpotifyTimerBase + static_cast<UINT_PTR>(vk));
-        if (SetTimer(nullptr, kSpotifyTimerBase + static_cast<UINT_PTR>(vk),
-                     kSpotifyDoubleMs, &Engine::SpotifyTimerProc) == 0) {
+        // Arm the flush timer. With a NULL hwnd, SetTimer ignores the
+        // requested ID and returns a system-assigned one — keep the
+        // returned ID; SpotifyTimerProc looks the owner up by it.
+        if (pending.timerId) KillTimer(nullptr, pending.timerId);
+        pending.timerId = SetTimer(nullptr, kSpotifyTimerBase + static_cast<UINT_PTR>(vk),
+                                   windowMs, &Engine::SpotifyTimerProc);
+        if (pending.timerId == 0) {
             int action = (pending.clicks >= 3) ? 2 : (pending.clicks == 2 ? 1 : 0);
             pending.job.type = RT_SPOTIFY;
             pending.job.spotifyAction = action;
@@ -964,30 +982,33 @@ void CALLBACK Engine::RepeatTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
     Engine& engine = Instance();
     if (!engine.enabled_.load()) return;
 
-    int vk = static_cast<int>(id - kRepeatTimerBase);
-    if (vk < 0 || vk > 255) return;
-    if (!engine.repeats_[vk].active) {
-        KillTimer(nullptr, id);
-        return;
+    // NULL-hwnd timer IDs are system-assigned, so find the owner by the
+    // stored ID instead of decoding it arithmetically.
+    for (int vk = 0; vk < 256; ++vk) {
+        if (engine.repeats_[vk].timerId == id && engine.repeats_[vk].active) {
+            engine.EnqueueJob(engine.repeats_[vk].job);
+            return;
+        }
     }
-    engine.EnqueueJob(engine.repeats_[vk].job);
+    KillTimer(nullptr, id); // stale timer (stopped/replaced): self-clean
 }
 
 void CALLBACK Engine::SpotifyTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
     Engine& engine = Instance();
     if (!engine.enabled_.load()) return;
 
-    int vk = static_cast<int>(id - kSpotifyTimerBase);
-    if (vk < 0 || vk > 255) return;
-    SpotifyPending& pending = engine.spotifyPending_[vk];
-    if (!pending.active) {
-        KillTimer(nullptr, id);
-        return;
+    for (int vk = 0; vk < 256; ++vk) {
+        SpotifyPending& pending = engine.spotifyPending_[vk];
+        if (pending.timerId == id && pending.active) {
+            int action = (pending.clicks >= 3) ? 2 : (pending.clicks == 2 ? 1 : 0);
+            pending.job.type = RT_SPOTIFY;
+            pending.job.spotifyAction = action;
+            engine.EnqueueJob(pending.job);
+            pending.active = false;
+            pending.timerId = 0;
+            KillTimer(nullptr, id);
+            return;
+        }
     }
-    int action = (pending.clicks >= 3) ? 2 : (pending.clicks == 2 ? 1 : 0);
-    pending.job.type = RT_SPOTIFY;
-    pending.job.spotifyAction = action;
-    engine.EnqueueJob(pending.job);
-    pending.active = false;
-    KillTimer(nullptr, id);
+    KillTimer(nullptr, id); // stale timer (flushed/replaced): self-clean
 }
