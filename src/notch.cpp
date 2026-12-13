@@ -169,7 +169,7 @@ struct Notch {
     COLORREF cPillBottom = RGB(0x00, 0x00, 0x00);
     COLORREF cTipBg = RGB(0x1C, 0x1C, 0x1E);
     HFONT serif = nullptr;
-    // Calm UI family (Calibri) used across the island.
+    // Clean UI family (Segoe UI) used across the island.
     HFONT calmBody = nullptr;
     HFONT calmBodyBold = nullptr;
     HFONT calmMeta = nullptr;
@@ -2845,11 +2845,11 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_CREATE: {
         g_notch.hwnd = hwnd;
         LoadNotchData();
-        g_notch.serif = MakeLocalFont(hwnd, L"Calibri", 15, FW_NORMAL);
-        g_notch.calmBody = MakeLocalFont(hwnd, L"Calibri", 11, FW_NORMAL);
-        g_notch.calmBodyBold = MakeLocalFont(hwnd, L"Calibri", 11, FW_SEMIBOLD);
-        g_notch.calmMeta = MakeLocalFont(hwnd, L"Calibri", 10, FW_NORMAL);
-        g_notch.calmMetaBold = MakeLocalFont(hwnd, L"Calibri", 10, FW_SEMIBOLD);
+        g_notch.serif = MakeLocalFont(hwnd, L"Segoe UI", 15, FW_SEMIBOLD);
+        g_notch.calmBody = MakeLocalFont(hwnd, L"Segoe UI", 11, FW_NORMAL);
+        g_notch.calmBodyBold = MakeLocalFont(hwnd, L"Segoe UI", 11, FW_SEMIBOLD);
+        g_notch.calmMeta = MakeLocalFont(hwnd, L"Segoe UI", 10, FW_NORMAL);
+        g_notch.calmMetaBold = MakeLocalFont(hwnd, L"Segoe UI", 10, FW_SEMIBOLD);
         SizeWH size = CollapsedSize();
         g_notch.curW = size.w;
         g_notch.curH = size.h;
