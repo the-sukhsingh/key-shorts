@@ -896,10 +896,9 @@ int RadiusFor(double wFloat, int h) {
     return static_cast<int>(std::lround(collapsedR + (expandedR - collapsedR) * f));
 }
 
-int TopRadiusFor(int w, int /*h*/) {
-    // Top flare amount: how far past the pill sides the top edge extends
-    // along the screen edge before sweeping inward.
-    return std::min(S(24), std::max(1, w / 6));
+int TopRadiusFor(int, int) {
+    // Straight sides: no flare past the pill sides at the top edge.
+    return 0;
 }
 
 // Flush-top pill shape with flared top corners: the black extends past
