@@ -174,6 +174,7 @@ struct Notch {
     HFONT calmBodyBold = nullptr;
     HFONT calmMeta = nullptr;
     HFONT calmMetaBold = nullptr;
+    HFONT calmTime = nullptr; // tabular numerals for elapsed/duration labels
     int clipFilter = 0; // 0 all, 1 pinned, 2 text, 3 images, 4 files
     std::wstring clipSearch;
     int clipMaxScroll = 0;
@@ -1558,8 +1559,8 @@ void PaintHome(HDC dc, int width, int height) {
             theme::FillRound(dc, filled, S(2), tintMid);
         }
     }
-    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmMeta, tintMid, 0);
-    DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmMeta, tintMid, 2);
+    DrawNotchLabel(dc, FormatClock(drawPos), elapsedR, g_notch.calmTime, tintMid, 0);
+    DrawNotchLabel(dc, FormatClock(dur), durR, g_notch.calmTime, tintMid, 2);
 
     // Grouped transport cluster: three softly shaded circular controls with
     // a slightly stronger primary play/pause button.
@@ -1582,6 +1583,18 @@ void PaintHome(HDC dc, int width, int height) {
                                : (hot ? RGB(0x31, 0x32, 0x35) : RGB(0x26, 0x27, 0x2A));
         COLORREF bottom = primary ? (hot ? RGB(0x2B, 0x2C, 0x30) : RGB(0x21, 0x22, 0x25))
                                   : (hot ? RGB(0x20, 0x21, 0x23) : RGB(0x16, 0x17, 0x19));
+        COLORREF edge = g_notch.cHairline;
+        if (shown && g_notch.music.hasTint) {
+            double topMix = primary ? 0.26 : 0.16;
+            double bottomMix = primary ? 0.16 : 0.10;
+            if (hot) {
+                topMix += 0.06;
+                bottomMix += 0.05;
+            }
+            top = LerpColor(top, g_notch.music.tintBright, topMix);
+            bottom = LerpColor(bottom, g_notch.music.tintMid, bottomMix);
+            edge = LerpColor(edge, g_notch.music.tintMid, 0.30);
+        }
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         Gdiplus::GraphicsPath path;
@@ -1590,7 +1603,7 @@ void PaintHome(HDC dc, int width, int height) {
                                            Gdiplus::Point(r.left, r.bottom),
                                            ToGdiColor(top), ToGdiColor(bottom));
         g.FillPath(&brush, &path);
-        Gdiplus::Pen pen(ToGdiColor(g_notch.cHairline), 1.0f);
+        Gdiplus::Pen pen(ToGdiColor(edge), 1.0f);
         g.DrawPath(&pen, &path);
         COLORREF fg = shown ? (primary || hot ? g_notch.cText : g_notch.cSecondary)
                             : g_notch.cMuted;
@@ -1812,7 +1825,13 @@ void PresentFrame(int w, int h) {
         outline.AddLine(x1 - rb, y1, x0 + rb, y1);
         outline.AddArc(x0, y1 - 2 * rb, 2 * rb, 2 * rb, 90, 90);
         outline.AddLine(x0, y1 - rb, x0, 0);
-        Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
+        COLORREF outlineColor = RGB(0xB0, 0xB2, 0xB6);
+        if (g_notch.music.hasTint) {
+            outlineColor = LerpColor(outlineColor, g_notch.music.tintBright, 0.45);
+        }
+        Gdiplus::Pen pen(Gdiplus::Color(120, static_cast<BYTE>(GetRValue(outlineColor)),
+                                        static_cast<BYTE>(GetGValue(outlineColor)),
+                                        static_cast<BYTE>(GetBValue(outlineColor))),
                          static_cast<Gdiplus::REAL>(std::max(1, S(1))));
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         g.DrawPath(&pen, &outline);
@@ -2856,6 +2875,7 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         g_notch.calmBodyBold = MakeLocalFont(hwnd, L"Segoe UI", 11, FW_SEMIBOLD);
         g_notch.calmMeta = MakeLocalFont(hwnd, L"Segoe UI", 10, FW_NORMAL);
         g_notch.calmMetaBold = MakeLocalFont(hwnd, L"Segoe UI", 10, FW_SEMIBOLD);
+        g_notch.calmTime = MakeLocalFont(hwnd, L"Consolas", 10, FW_NORMAL);
         SizeWH size = CollapsedSize();
         g_notch.curW = size.w;
         g_notch.curH = size.h;
@@ -3271,6 +3291,7 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         if (g_notch.calmBodyBold) { DeleteObject(g_notch.calmBodyBold); g_notch.calmBodyBold = nullptr; }
         if (g_notch.calmMeta) { DeleteObject(g_notch.calmMeta); g_notch.calmMeta = nullptr; }
         if (g_notch.calmMetaBold) { DeleteObject(g_notch.calmMetaBold); g_notch.calmMetaBold = nullptr; }
+        if (g_notch.calmTime) { DeleteObject(g_notch.calmTime); g_notch.calmTime = nullptr; }
         if (g_notch.dibDC) {
             if (g_notch.dibOld) SelectObject(g_notch.dibDC, g_notch.dibOld);
             DeleteDC(g_notch.dibDC);
