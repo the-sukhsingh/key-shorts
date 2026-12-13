@@ -249,6 +249,7 @@ struct Notch {
     LONGLONG animLastQpc = 0;
     int presentW = 0, presentH = 0; // last presented pill size (rounded)
     int regionW = 0, regionH = 0;   // last SetWindowRgn pill size
+    int regionRadL = -1, regionRadR = -1; // last SetWindowRgn side radii
     bool animating = false;
 
     Hit hoverHit = Hit::None;
@@ -767,7 +768,7 @@ COLORREF LerpColor(COLORREF a, COLORREF b, double t) {
 
 int RadiusFor(double wFloat, int h);
 int TopRadiusFor(int w, int h);
-HRGN ShapeRegion(int w, int h, int rTop, int rBottom, int dilate);
+HRGN ShapeRegion(int w, int h, int rTop, int rBottomL, int rBottomR, int dilate);
 void PresentFrame(int w, int h);
 
 Gdiplus::Color ToGdiColor(COLORREF color) {
@@ -902,17 +903,48 @@ int TopRadiusFor(int, int) {
     return 0;
 }
 
+// Per-side bottom radii for a pill of size (w, h) at the current notch
+// position. Away from the screen edges both sides keep the full morph
+// radius; as a side approaches its monitor edge the radius shrinks
+// linearly with the remaining distance (side radius = distance to the
+// edge, in px) until it reaches 0 — a square corner — exactly when the
+// pill side touches the screen edge. Because posFrac/pillX update every
+// frame while dragging or morphing, the corner squares off gradually.
+// The pill position math mirrors PresentFrame's clamp exactly.
+void SideRadiiFor(int w, int h, int& rLeft, int& rRight) {
+    int base = RadiusFor(static_cast<double>(w), h);
+    RECT monitor = MonitorRect();
+    int monLeft = static_cast<int>(monitor.left);
+    int monRight = static_cast<int>(monitor.right);
+    int monW = monRight - monLeft;
+    double pos = std::max(0.0, std::min(g_notch.posFrac, 1.0));
+    int centerX = monLeft + static_cast<int>(std::lround(pos * monW));
+    int maxPillX = std::max(monLeft, monRight - w);
+    int pillX = std::max(monLeft, std::min(centerX - w / 2, maxPillX));
+    int distL = std::max(0, pillX - monLeft);
+    int distR = std::max(0, (monRight - w) - pillX);
+    rLeft = std::min(base, distL);
+    rRight = std::min(base, distR);
+}
+
 // Flush-top pill shape with flared top corners: the black extends past
 // the pill sides along the screen edge, then sweeps inward (concave) to
 // the vertical sides; deep radius at the bottom. Origin (ox, oy) lets the
 // same path build a slightly dilated region for clipping/hit-testing.
-// rTop is the flare amount beyond each side.
+// rTop is the flare amount beyond each side. Bottom radii are per side
+// (0 = square corner on that side, e.g. when the pill side rests flush
+// against the screen edge; see SideRadiiFor).
 void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int rTop,
-                  int rBottom) {
-    int rb = std::max(0, std::min(rBottom, std::min(w, h)));
-    if (rb > w / 2) rb = w / 2;
+                  int rBottomL, int rBottomR) {
+    auto clampR = [&](int r) {
+        int c = std::max(0, std::min(r, std::min(w, h)));
+        if (c > w / 2) c = w / 2;
+        return c;
+    };
+    int rbL = clampR(rBottomL);
+    int rbR = clampR(rBottomR);
     int flare = std::max(0, rTop);
-    int fy = std::min(S(26), std::max(0, h - rb));
+    int fy = std::min(S(26), std::max(0, h - std::max(rbL, rbR)));
     if (fy <= 0) flare = 0;
     path.StartFigure();
     if (flare > 0) {
@@ -928,15 +960,15 @@ void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int
     } else {
         path.AddLine(ox, oy, ox + w, oy);
     }
-    path.AddLine(ox + w, oy + fy, ox + w, oy + h - rb);
-    if (rb > 0) {
-        path.AddArc(ox + w - 2 * rb, oy + h - 2 * rb, 2 * rb, 2 * rb, 0, 90);
-        path.AddLine(ox + w - rb, oy + h, ox + rb, oy + h);
-        path.AddArc(ox, oy + h - 2 * rb, 2 * rb, 2 * rb, 90, 90);
-    } else {
-        path.AddLine(ox + w, oy + h, ox, oy + h);
+    path.AddLine(ox + w, oy + fy, ox + w, oy + h - rbR);
+    if (rbR > 0) {
+        path.AddArc(ox + w - 2 * rbR, oy + h - 2 * rbR, 2 * rbR, 2 * rbR, 0, 90);
     }
-    path.AddLine(ox, oy + h - rb, ox, oy + fy);
+    path.AddLine(ox + w - rbR, oy + h, ox + rbL, oy + h);
+    if (rbL > 0) {
+        path.AddArc(ox, oy + h - 2 * rbL, 2 * rbL, 2 * rbL, 90, 90);
+    }
+    path.AddLine(ox, oy + h - rbL, ox, oy + fy);
     if (flare > 0) {
         path.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
                                        static_cast<Gdiplus::REAL>(oy + fy)),
@@ -950,10 +982,10 @@ void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int
     path.CloseFigure();
 }
 
-HRGN ShapeRegion(int w, int h, int rTop, int rBottom, int dilate) {
+HRGN ShapeRegion(int w, int h, int rTop, int rBottomL, int rBottomR, int dilate) {
     Gdiplus::GraphicsPath path;
     AddNotchPath(path, -dilate, -dilate, w + dilate * 2, h + dilate * 2, rTop + dilate,
-                 rBottom + dilate);
+                 rBottomL + dilate, rBottomR + dilate);
     Gdiplus::Region region(&path);
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return nullptr;
@@ -1223,12 +1255,20 @@ void DrawCollapsed(HDC dc, int width, int height) {
         // artwork then follows the pill's roundness with a uniform gap
         // all around, instead of the old fixed 16px side pad, which left
         // a wide gap at the left but only ~2px at the bottom of the arc.
-        // The radius mirrors AddNotchPath's clamp on the fill path.
-        int rad = RadiusFor(static_cast<double>(width), height);
-        rad = std::max(0, std::min(rad, std::min(width, height)));
-        if (rad > width / 2) rad = width / 2;
-        int artCx = rad;
-        int artCy = height - rad;
+        // The radius mirrors AddNotchPath's clamp on the fill path, and
+        // uses the left side radius: as the pill reaches the left screen
+        // edge that corner squares off (radius -> 0), but the artwork
+        // must stay inside the pill, so its center is clamped to at
+        // least art/2 + inset from the left/bottom edges (equal to the
+        // radius at rest, so the artwork does not move until the corner
+        // actually starts squaring).
+        int radL = 0, radR = 0;
+        SideRadiiFor(width, height, radL, radR);
+        radL = std::max(0, std::min(radL, std::min(width, height)));
+        if (radL > width / 2) radL = width / 2;
+        int inset = std::max(0, (height - art) / 2);
+        int artCx = std::max(radL, art / 2 + inset);
+        int artCy = height - std::max(radL, art / 2 + inset);
         RECT thumb{artCx - art / 2, artCy - art / 2, artCx - art / 2 + art,
                    artCy - art / 2 + art};
         DrawArt(dc, thumb);
@@ -1684,7 +1724,8 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         if (f > 1) f = 1;
     }
 
-    int radius = RadiusFor(static_cast<double>(rc.right), rc.bottom);
+    int radiusL = 0, radiusR = 0;
+    SideRadiiFor(rc.right, rc.bottom, radiusL, radiusR);
     int topRadius = TopRadiusFor(rc.right, rc.bottom);
     {
         Gdiplus::Graphics g(memory);
@@ -1692,7 +1733,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         Gdiplus::GraphicsPath path;
         // Extend 2px above the surface: a path edge exactly at y=0 leaves
         // the top row mostly transparent, showing a 1px gap at the screen edge.
-        AddNotchPath(path, 0, -2, rc.right, rc.bottom + 2, topRadius, radius);
+        AddNotchPath(path, 0, -2, rc.right, rc.bottom + 2, topRadius, radiusL, radiusR);
         // No drawn drop shadow: this render surface is cropped to the pill,
         // so offset shadow steps only survived as banded crescents along
         // the bottom corners (the visible "shadow line" artifact). The
@@ -1731,7 +1772,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
             Gdiplus::GraphicsPath inner;
             int innerTop = std::max(0, topRadius - 1);
             AddNotchPath(inner, 1, -2, rc.right - 2, rc.bottom + 1, innerTop,
-                         std::max(0, radius - 1));
+                         std::max(0, radiusL - 1), std::max(0, radiusR - 1));
             g.FillPath(&gradient, &inner);
         }
     }
@@ -1739,7 +1780,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     int saved = SaveDC(memory);
     // Keep the raster clip well outside the antialiased edge so its pixel
     // steps cannot cut into the smooth corner fringe.
-    HRGN clip = ShapeRegion(rc.right, rc.bottom, topRadius, radius, 6);
+    HRGN clip = ShapeRegion(rc.right, rc.bottom, topRadius, radiusL, radiusR, 6);
     if (clip) SelectClipRgn(memory, clip);
 
     auto drawGlow = [&]() {
@@ -1856,17 +1897,23 @@ void PresentFrame(int w, int h) {
 
     // Hit area follows the pill shape inside the constant-size window;
     // the visible shape comes from the layered alpha. Only rebuild the
-    // region when the pill size actually changed, and never request a
-    // redraw for it (FALSE): requesting one made WM_PAINT present the
-    // same frame a second time on top of the layered present above,
-    // doubling per-frame render cost during morphs.
-    if (w != g_notch.regionW || h != g_notch.regionH) {
-        HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), RadiusFor(static_cast<double>(w), h), 8);
+    // region when the pill size or side radii actually changed (radii
+    // change as the pill nears a screen edge, even at a fixed size), and
+    // never request a redraw for it (FALSE): requesting one made WM_PAINT
+    // present the same frame a second time on top of the layered present
+    // above, doubling per-frame render cost during morphs.
+    int sideL = 0, sideR = 0;
+    SideRadiiFor(w, h, sideL, sideR);
+    if (w != g_notch.regionW || h != g_notch.regionH || sideL != g_notch.regionRadL ||
+        sideR != g_notch.regionRadR) {
+        HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), sideL, sideR, 8);
         if (region) {
             OffsetRgn(region, offsetX, 0);
             SetWindowRgn(hwnd, region, FALSE);
             g_notch.regionW = w;
             g_notch.regionH = h;
+            g_notch.regionRadL = sideL;
+            g_notch.regionRadR = sideR;
         }
     }
 
