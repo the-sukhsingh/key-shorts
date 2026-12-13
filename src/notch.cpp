@@ -1948,8 +1948,8 @@ void PaintTimer(HDC dc, int width, int height) {
 void PaintClipboard(HDC dc, int width, int height) {
     const int pad = S(18);
     const int bottom = height - S(12);
-    const int headerY = S(40);
-    const int contentY = S(98);
+    const int headerY = S(5);
+    const int contentY = S(42);
     {
         Gdiplus::Graphics g(dc);
         Gdiplus::LinearGradientBrush bg(
@@ -2046,45 +2046,6 @@ void PaintClipboard(HDC dc, int width, int height) {
         DrawNotchLabel(dc, L"\xD7", clear, g_notch.calmBodyBold, g_notch.cMuted, 1);
         RegAction(clear, A_ClipSearchClear, 0);
     }
-
-    // Compact filter labels share one quiet track; clear stays separate.
-    const wchar_t* labels[5] = {L"All", L"Pinned", L"Text", L"Images", L"Files"};
-    const int filters[5] = {0, 1, 2, 3, 4};
-    const int filterY = S(70), filterH = S(20), gap = S(3);
-    int widths[5]{}, totalW = 0;
-    for (int i = 0; i < 5; ++i) {
-        widths[i] = measure(labels[i], g_notch.calmMeta) + S(12);
-        totalW += widths[i] + (i ? gap : 0);
-    }
-    RECT filterTrack{pad, filterY, pad + totalW, filterY + filterH};
-    theme::FillRound(dc, filterTrack, filterH / 2, g_notch.cRaised);
-    int fx = pad;
-    for (int i = 0; i < 5; ++i) {
-        RECT r{fx, filterY, fx + widths[i], filterY + filterH};
-        bool active = g_notch.clipFilter == filters[i];
-        bool hot = ActionHot(A_ClipFilter, filters[i]);
-        if (active) {
-            RECT selected{r.left + S(1), r.top + S(1), r.right - S(1), r.bottom - S(1)};
-            theme::FillRound(dc, selected, filterH / 2, RGB(0xF2, 0xF2, 0xF4));
-        } else if (hot) {
-            theme::FillRound(dc, r, filterH / 2, g_notch.cRaisedHover);
-        }
-        DrawNotchLabel(dc, labels[i], r, g_notch.calmMeta,
-                       active ? RGB(0x12, 0x12, 0x14) : g_notch.cSecondary, 1);
-        RegAction(r, A_ClipFilter, filters[i]);
-        fx += widths[i] + gap;
-    }
-    if (!g_notch.clips.empty()) {
-        RECT clear{width - pad - S(48), filterY, width - pad, filterY + filterH};
-        bool hot = ActionHot(A_ClipClear, 0);
-        DrawNotchLabel(dc, L"Clear", clear, g_notch.calmMeta,
-                       hot ? g_notch.cText : g_notch.cMuted, 1);
-        RegAction(clear, A_ClipClear, 0);
-    }
-    int addW = S(48);
-    RECT add{search.left - S(5) - addW, headerY + S(1), search.left - S(5),
-             headerY + S(23)};
-    Btn(dc, add, L"+ Add", A_ClipAddText, 0, 1);
 
     const int cardGap = S(8);
     const int visibleItems = 3;
