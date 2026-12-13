@@ -1218,12 +1218,21 @@ void DrawCollapsed(HDC dc, int width, int height) {
     CompactInfo info = GetCompactInfo();
     if (info.art) {
         int art = S(24);
-        // Keep the artwork vertically centered, with a small clear inset
-        // from the pill's left edge.
-        int artX = S(16);
-        RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
+        // Concentric with the pill's bottom-left arc (center at
+        // (radius, height - radius) for the flush-top path): the circular
+        // artwork then follows the pill's roundness with a uniform gap
+        // all around, instead of the old fixed 16px side pad, which left
+        // a wide gap at the left but only ~2px at the bottom of the arc.
+        // The radius mirrors AddNotchPath's clamp on the fill path.
+        int rad = RadiusFor(static_cast<double>(width), height);
+        rad = std::max(0, std::min(rad, std::min(width, height)));
+        if (rad > width / 2) rad = width / 2;
+        int artCx = rad;
+        int artCy = height - rad;
+        RECT thumb{artCx - art / 2, artCy - art / 2, artCx - art / 2 + art,
+                   artCy - art / 2 + art};
         DrawArt(dc, thumb);
-        x = artX + art + S(12);
+        x = thumb.right + S(12);
         int rightX = width - edgePad - EqWidth();
         int textRight = rightX - S(12);
         if (!info.timerText.empty()) {
@@ -1688,24 +1697,42 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         // so offset shadow steps only survived as banded crescents along
         // the bottom corners (the visible "shadow line" artifact). The
         // antialiased path edge alone gives a clean, smooth corner.
+        COLORREF topC = g_notch.cPillTop;
+        COLORREF botC = g_notch.cPillBottom;
         if (g_notch.music.hasTint) {
             // Keep a visible trace of the album palette in the compact pill;
             // increase it gently as the surface expands.
             const double topTint = 0.36 + 0.19 * f;
             const double bottomTint = 0.22 + 0.15 * f;
-            COLORREF topC = LerpColor(g_notch.cPillTop, g_notch.music.tintTop, topTint);
-            COLORREF botC = LerpColor(g_notch.cPillBottom, g_notch.music.tintBottom, bottomTint);
-            Gdiplus::LinearGradientBrush gradient(
-                Gdiplus::PointF(0.0f, 0.0f),
-                Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(rc.bottom)), ToGdiColor(topC),
-                ToGdiColor(botC));
-            g.FillPath(&gradient, &path);
-        } else {
-            Gdiplus::LinearGradientBrush gradient(
-                Gdiplus::PointF(0.0f, 0.0f),
-                Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(rc.bottom)),
-                ToGdiColor(g_notch.cPillTop), ToGdiColor(g_notch.cPillBottom));
-            g.FillPath(&gradient, &path);
+            topC = LerpColor(g_notch.cPillTop, g_notch.music.tintTop, topTint);
+            botC = LerpColor(g_notch.cPillBottom, g_notch.music.tintBottom, bottomTint);
+        }
+        Gdiplus::LinearGradientBrush gradient(
+            Gdiplus::PointF(0.0f, 0.0f),
+            Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(rc.bottom)), ToGdiColor(topC),
+            ToGdiColor(botC));
+        g.FillPath(&gradient, &path);
+        // Outline as a 1px fill band inside the pill boundary, not a pen
+        // stroke on the boundary: a centered pen puts half its width
+        // outside the silhouette, where its antialiased pixels sit over
+        // transparency and composite with whatever is behind the notch
+        // (reading light over light backgrounds, and bulging past the
+        // fill radius at the bottom corners). Here the whole path is
+        // painted in the constant outline color, then the interior is
+        // refilled with the gradient using the path inset by 1px on the
+        // left/right/bottom (radii reduced by 1, arc centers unchanged),
+        // so the band's outer radius equals the pill radius exactly, the
+        // band lies entirely over opaque fill, and the color never varies
+        // with the album tint or the background. The top stays flush and
+        // unstroked (both paths start 2px above the surface).
+        {
+            Gdiplus::SolidBrush outlineBrush(ToGdiColor(RGB(0x44, 0x44, 0x4C)));
+            g.FillPath(&outlineBrush, &path);
+            Gdiplus::GraphicsPath inner;
+            int innerTop = std::max(0, topRadius - 1);
+            AddNotchPath(inner, 1, -2, rc.right - 2, rc.bottom + 1, innerTop,
+                         std::max(0, radius - 1));
+            g.FillPath(&gradient, &inner);
         }
     }
 
@@ -1810,26 +1837,10 @@ void PresentFrame(int w, int h) {
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
 
-    // Outline built from the exact fill path so its corner radii match the
-    // pill by construction. The path's top segment sits above the surface
-    // (y = -2), so the flush top edge remains unstroked.
-    {
-        Gdiplus::Graphics g(g_notch.dibDC);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::GraphicsPath outline;
-        AddNotchPath(outline, offsetX, -2, w, h + 2, 0,
-                     RadiusFor(static_cast<double>(w), h));
-        COLORREF outlineColor = RGB(0x44, 0x44, 0x4C);
-        if (g_notch.music.hasTint) {
-            outlineColor = LerpColor(outlineColor, g_notch.music.tintMid, 0.12);
-        }
-        Gdiplus::Pen pen(Gdiplus::Color(255, static_cast<BYTE>(GetRValue(outlineColor)),
-                                        static_cast<BYTE>(GetGValue(outlineColor)),
-                                        static_cast<BYTE>(GetBValue(outlineColor))),
-                         1.0f);
-        pen.SetLineJoin(Gdiplus::LineJoinRound);
-        g.DrawPath(&pen, &outline);
-    }
+    // The outline is painted inside RenderNotch as a 1px fill band (see
+    // there): stroking the boundary path here put half the pen outside
+    // the silhouette, mismatching the fill radii and letting the
+    // background/tint show through the stroke's antialiased edge pixels.
     RECT monitor = MonitorRect();
     int monLeft = static_cast<int>(monitor.left);
     int monRight = static_cast<int>(monitor.right);
