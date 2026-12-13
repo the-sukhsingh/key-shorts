@@ -839,7 +839,7 @@ CompactInfo GetCompactInfo(bool ignoreToast = false) {
     if (musicShown) {
         info.kind = g_notch.music.playing ? 3 : 7;
         info.art = true;
-        info.eq = g_notch.music.playing;
+        info.eq = true;
         info.text = g_notch.music.title;
         int runningTimer = SoonestTimerIndex();
         if (runningTimer >= 0 &&
@@ -1226,8 +1226,8 @@ void DrawCollapsed(HDC dc, int width, int height) {
         RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
         x = artX + art + S(14);
-        int rightX = width - edgePad - (info.eq ? EqWidth() : 0);
-        int textRight = rightX - (info.eq ? S(12) : 0);
+        int rightX = width - edgePad - EqWidth();
+        int textRight = rightX - S(12);
         if (!info.timerText.empty()) {
             int chipW = S(62);
             RECT timerChip{rightX - S(8) - chipW, cy - S(9), rightX - S(8), cy + S(9)};
@@ -1237,10 +1237,8 @@ void DrawCollapsed(HDC dc, int width, int height) {
                            g_notch.cText, 1);
             textRight = timerChip.left - S(8);
         }
-        if (info.eq) {
-            DrawEqGlow(dc, rightX, cy, true);
-            DrawEqBars(dc, rightX, cy, true);
-        }
+        DrawEqGlow(dc, rightX, cy, g_notch.music.playing);
+        DrawEqBars(dc, rightX, cy, g_notch.music.playing);
         DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height},
                        g_notch.calmMetaBold, g_notch.cText, 1);
         return;
