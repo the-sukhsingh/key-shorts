@@ -1829,11 +1829,11 @@ void PresentFrame(int w, int h) {
         outline.AddLine(x1 - rb, y1, x0 + rb, y1);
         outline.AddArc(x0, y1 - 2 * rb, 2 * rb, 2 * rb, 90, 90);
         outline.AddLine(x0, y1 - rb, x0, 0);
-        COLORREF outlineColor = RGB(0xB0, 0xB2, 0xB6);
+        COLORREF outlineColor = RGB(0x36, 0x36, 0x3C);
         if (g_notch.music.hasTint) {
-            outlineColor = LerpColor(outlineColor, g_notch.music.tintBright, 0.45);
+            outlineColor = LerpColor(outlineColor, g_notch.music.tintMid, 0.12);
         }
-        Gdiplus::Pen pen(Gdiplus::Color(120, static_cast<BYTE>(GetRValue(outlineColor)),
+        Gdiplus::Pen pen(Gdiplus::Color(170, static_cast<BYTE>(GetRValue(outlineColor)),
                                         static_cast<BYTE>(GetGValue(outlineColor)),
                                         static_cast<BYTE>(GetBValue(outlineColor))),
                          1.5f);
