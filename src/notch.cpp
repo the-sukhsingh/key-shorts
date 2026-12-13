@@ -2939,12 +2939,17 @@ void PresentFrame(int w, int h) {
     }
 
     RECT monitor = MonitorRect();
-    int monW = monitor.right - monitor.left;
-    int centerX = monitor.left + static_cast<int>(std::lround(g_notch.posFrac * monW));
-    int x = centerX - winW / 2;
-    if (x < monitor.left) x = monitor.left;
-    if (x + winW > monitor.right) x = monitor.right - winW;
-    if (x < monitor.left) x = monitor.left;
+    int monLeft = static_cast<int>(monitor.left);
+    int monRight = static_cast<int>(monitor.right);
+    int monW = monRight - monLeft;
+    // Clamp the visible pill to the monitor, not the wider transparent
+    // backing DIB. This preserves existing saved positions while allowing
+    // the pill itself to sit flush at either edge.
+    double pos = std::max(0.0, std::min(g_notch.posFrac, 1.0));
+    int centerX = monLeft + static_cast<int>(std::lround(pos * monW));
+    int maxPillX = std::max(monLeft, monRight - w);
+    int pillX = std::max(monLeft, std::min(centerX - w / 2, maxPillX));
+    int x = pillX - offsetX;
 
     // Hit area follows the pill shape inside the constant-size window;
     // the visible shape comes from the layered alpha. Only rebuild the
