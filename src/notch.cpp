@@ -1810,25 +1810,15 @@ void PresentFrame(int w, int h) {
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
 
-    // Three-sided outline centered on the pill boundary, drawn on the
-    // larger backing surface so no part of it is clipped by the pill edge.
-    // The flush top edge is intentionally left unstroked.
+    // Outline built from the exact fill path so its corner radii match the
+    // pill by construction. The path's top segment sits above the surface
+    // (y = -2), so the flush top edge remains unstroked.
     {
-        const int out = 0;
-        const int x0 = offsetX - out;
-        const int x1 = offsetX + w + out;
-        const int y1 = h + out;
-        int rb = std::max(1, RadiusFor(static_cast<double>(w), h) + out);
-        if (rb > (x1 - x0) / 2) rb = (x1 - x0) / 2;
         Gdiplus::Graphics g(g_notch.dibDC);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         Gdiplus::GraphicsPath outline;
-        outline.StartFigure();
-        outline.AddLine(x1, 0, x1, y1 - rb);
-        outline.AddArc(x1 - 2 * rb, y1 - 2 * rb, 2 * rb, 2 * rb, 0, 90);
-        outline.AddLine(x1 - rb, y1, x0 + rb, y1);
-        outline.AddArc(x0, y1 - 2 * rb, 2 * rb, 2 * rb, 90, 90);
-        outline.AddLine(x0, y1 - rb, x0, 0);
+        AddNotchPath(outline, offsetX, -2, w, h + 2, 0,
+                     RadiusFor(static_cast<double>(w), h));
         COLORREF outlineColor = RGB(0x44, 0x44, 0x4C);
         if (g_notch.music.hasTint) {
             outlineColor = LerpColor(outlineColor, g_notch.music.tintMid, 0.12);
@@ -1836,7 +1826,7 @@ void PresentFrame(int w, int h) {
         Gdiplus::Pen pen(Gdiplus::Color(255, static_cast<BYTE>(GetRValue(outlineColor)),
                                         static_cast<BYTE>(GetGValue(outlineColor)),
                                         static_cast<BYTE>(GetBValue(outlineColor))),
-                         1.5f);
+                         1.0f);
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         g.DrawPath(&pen, &outline);
     }
