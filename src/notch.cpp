@@ -1217,12 +1217,9 @@ void DrawCollapsed(HDC dc, int width, int height) {
     CompactInfo info = GetCompactInfo();
     if (info.art) {
         int art = S(24);
-        // Concentric with the pill's rounded left end (end-cap radius
-        // height/2, center at (height/2, cy)): the artwork's circle then
-        // follows the pill's roundness with a uniform inset all around
-        // (5 logical at current sizes, same as its top/bottom margin)
-        // instead of sitting 16px in with uneven gaps along the curve.
-        int artX = std::max(0, (height - art) / 2);
+        // Keep the artwork vertically centered, with a small clear inset
+        // from the pill's left edge.
+        int artX = S(16);
         RECT thumb{artX, cy - art / 2, artX + art, cy - art / 2 + art};
         DrawArt(dc, thumb);
         x = artX + art + S(14);
