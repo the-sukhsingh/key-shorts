@@ -2025,6 +2025,16 @@ void PaintClipboard(HDC dc, int width, int height) {
     const int pad = S(18);
     const int bottom = height - S(14);
 
+    // A soft graphite canvas separates Clipboard from the pure-black island
+    // without introducing a colored wash behind the actual clip content.
+    {
+        Gdiplus::Graphics g(dc);
+        Gdiplus::LinearGradientBrush bg(
+            Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
+            ToGdiColor(RGB(0x0B, 0x0B, 0x0C)), ToGdiColor(RGB(0x10, 0x10, 0x11)));
+        g.FillRectangle(&bg, 0, 0, width, height);
+    }
+
     // Filtered indices first: the header reports how many clips are visible.
     std::vector<int> idxs;
     for (int i = 0; i < static_cast<int>(g_notch.clips.size()); ++i) {
@@ -2356,6 +2366,8 @@ void PaintClipboard(HDC dc, int width, int height) {
     const int gapX = S(10);
     const int gapY = S(10);
     const int rowsVisible = 2;
+    const COLORREF cardSurface = RGB(0x13, 0x13, 0x14);
+    const COLORREF previewSurface = RGB(0x18, 0x18, 0x19);
     const int cardW = (width - pad * 2 - gapX * (columns - 1)) / columns;
     const int cardH = (bottom - contentY - gapY) / rowsVisible;
     const int totalRows = (static_cast<int>(idxs.size()) + columns - 1) / columns;
@@ -2379,13 +2391,13 @@ void PaintClipboard(HDC dc, int width, int height) {
             bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) ||
                        ActionHot(A_ClipDel, i);
 
-            theme::FillRound(dc, card, radius, g_notch.cRaised);
+            theme::FillRound(dc, card, radius, cardSurface);
             if (clip.kind == 1) {
                 Gdiplus::Bitmap* bmp = loadThumb(clip.text);
                 if (bmp) {
                     drawCover(bmp, preview, radius);
                 } else {
-                    theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
+                    theme::FillRound(dc, preview, radius, previewSurface);
                     drawDocIcon(preview, g_notch.cSecondary);
                 }
                 if (!clip.extra.empty()) {
@@ -2401,7 +2413,7 @@ void PaintClipboard(HDC dc, int width, int height) {
                                    RGB(0xE8, 0xE8, 0xEC), 1);
                 }
             } else if (clip.kind == 2) {
-                theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
+                theme::FillRound(dc, preview, radius, previewSurface);
                 RECT iconRect{preview.left + S(10), preview.top, preview.left + S(54), preview.bottom};
                 drawDocIcon(iconRect, g_notch.cSecondary);
                 std::wstring name = FileNameOf(clip.text);
@@ -2410,7 +2422,7 @@ void PaintClipboard(HDC dc, int width, int height) {
                                    preview.right - S(10), preview.bottom - S(8)},
                               g_notch.calmBody, g_notch.cText, S(17), false);
             } else {
-                theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
+                theme::FillRound(dc, preview, radius, previewSurface);
                 DrawTextLines(dc, clip.text,
                               RECT{preview.left + S(12), preview.top + S(9),
                                    preview.right - S(12), preview.bottom - S(8)},
@@ -2448,9 +2460,13 @@ void PaintClipboard(HDC dc, int width, int height) {
             if (delHot) theme::FillRound(dc, delRect, S(5), g_notch.cRaisedHover);
             int pinCX = (pinRect.left + pinRect.right) / 2;
             int pinCY = (pinRect.top + pinRect.bottom) / 2;
-            drawStar(pinCX, pinCY, S(5), clip.pinned ? kBlue : g_notch.cMuted);
-            DrawNotchLabel(dc, L"\xD7", delRect, g_notch.calmBody,
-                           delHot ? g_notch.cText : g_notch.cMuted, 1);
+            if (clip.pinned || hot) {
+                drawStar(pinCX, pinCY, S(5), clip.pinned ? kBlue : g_notch.cMuted);
+            }
+            if (hot) {
+                DrawNotchLabel(dc, L"\xD7", delRect, g_notch.calmBody,
+                               delHot ? g_notch.cText : g_notch.cMuted, 1);
+            }
 
             RegAction(card, A_ClipCopy, i);
             RegAction(pinRect, A_ClipPin, i);
