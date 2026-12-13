@@ -2444,7 +2444,11 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         Gdiplus::Graphics g(memory);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         Gdiplus::GraphicsPath outline;
-        AddNotchPath(outline, 0, -2, rc.right, rc.bottom + 2, topRadius, radius);
+        const int inset = std::max(1, S(1));
+        AddNotchPath(outline, inset, -2 + inset,
+                     std::max(1, static_cast<int>(rc.right) - inset * 2),
+                     std::max(1, static_cast<int>(rc.bottom) + 2 - inset * 2), topRadius,
+                     std::max(1, radius - inset));
         Gdiplus::Pen pen(Gdiplus::Color(120, 0xB0, 0xB2, 0xB6),
                          static_cast<Gdiplus::REAL>(std::max(1, S(1))));
         pen.SetLineJoin(Gdiplus::LineJoinRound);
