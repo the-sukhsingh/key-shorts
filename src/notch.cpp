@@ -34,22 +34,13 @@ constexpr UINT kNotchRefresh = WM_APP + 10;
 constexpr UINT kNotchInputDone = WM_APP + 12;
 constexpr wchar_t kInputClass[] = L"KeyShortsNotchInput";
 
-// Expanded panel, logical (96-DPI) units.
-constexpr int kPanelW = 680;
-constexpr int kPanelH = 384; // max surface height; per-screen heights vary
+// Home panel and backing surface, logical (96-DPI) units.
+constexpr int kPanelW = 460;
+constexpr int kPanelH = 196;
 constexpr int kCollapsedH = 34; // compact pill height: room for 24px artwork + type
-
-// Expanded screens (WinFloat-style modules).
-enum ScreenId {
-    SCR_HOME = 0,
-    SCR_CLIP = 1,
-    SCR_TIMER = 2,
-    kScreenCount = 3,
-};
 
 enum ActionKind {
     A_None = 0,
-    A_Tab,
     A_Play,
     A_Prev,
     A_Next,
@@ -58,7 +49,6 @@ enum ActionKind {
     A_TimerPause,
     A_TimerCancel,
     A_TimerDismiss,
-    A_ModeTab,
     A_SWToggle,
     A_SWReset,
     A_FocusToggle,
@@ -231,11 +221,6 @@ struct Notch {
     int hoverAction = -1;
     int pressAction = -1;
 
-    int screen = SCR_HOME; // startup screen: narrow song home (not wide music)
-    int transFrom = 0;
-    ULONGLONG transStart = 0;
-    bool transitioning = false;
-
     double posFrac = 0.5;
     bool pressActive = false;
     bool dragging = false;
@@ -294,7 +279,6 @@ int S(int value) {
 
 // Forward declarations for the module services below.
 RECT MonitorRect();
-void SwitchScreen(int to);
 void Expand(bool pin);
 void StartTimerMinutes(int minutes);
 void StartCustomTimerMs(ULONGLONG ms);
@@ -987,18 +971,12 @@ HRGN ShapeRegion(int w, int h, int rTop, int rBottom, int dilate) {
     return hrgn;
 }
 
-int ScreenHeightLogical(int /*scr*/) {
-    return 196;
-}
-
 double ExpandedWidth() {
-    // Keep every screen on the same compact footprint as Home.
     return static_cast<double>(S(460));
 }
 
 SizeWH ExpandedSize() {
-    int h = ScreenHeightLogical(g_notch.screen);
-    return {ExpandedWidth(), static_cast<double>(S(h))};
+    return {ExpandedWidth(), static_cast<double>(S(196))};
 }
 
 SizeWH TargetSize() {
@@ -1319,13 +1297,6 @@ int RegAction(const RECT& rect, int kind, int param = 0) {
     return static_cast<int>(g_notch.actions.size()) - 1;
 }
 
-bool ActionHot(int kind, int param = -1) {
-    int idx = g_notch.hoverAction;
-    if (idx < 0 || idx >= static_cast<int>(g_notch.actions.size())) return false;
-    const ActionRect& a = g_notch.actions[static_cast<size_t>(idx)];
-    return a.kind == kind && (param < 0 || a.param == param);
-}
-
 RECT PressShrink(const RECT& source, int myIndex) {
     if (myIndex < 0 || g_notch.pressAction != myIndex || !g_notch.pressActive) return source;
     int cx = (source.left + source.right) / 2;
@@ -1336,115 +1307,6 @@ RECT PressShrink(const RECT& source, int myIndex) {
     if (h < 1) h = 1;
     return RECT{cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h};
 }
-
-constexpr COLORREF kBlue = RGB(0x2F, 0x7B, 0xF2);
-constexpr COLORREF kGreen = RGB(0x35, 0xD4, 0x61);
-
-// style: 0 raised dark pill, 1 white pill (primary), 2 ghost-danger, 3 blue pill
-void Btn(HDC dc, const RECT& rect, const std::wstring& text, int kind, int param, int style) {
-    int idx = RegAction(rect, kind, param);
-    RECT r = PressShrink(rect, idx);
-    bool hot = ActionHot(kind, param);
-    COLORREF bg;
-    if (style == 1) bg = hot ? RGB(0xE6, 0xE6, 0xE6) : RGB(0xFF, 0xFF, 0xFF);
-    else if (style == 3) bg = hot ? RGB(0x4A, 0x90, 0xFF) : kBlue;
-    else if (style == 2) bg = hot ? RGB(0x3A, 0x1E, 0x24) : g_notch.cRaised;
-    else bg = hot ? g_notch.cRaisedHover : g_notch.cRaised;
-    int rad = std::min(S(14), static_cast<int>((r.bottom - r.top) / 2));
-    theme::FillRound(dc, r, rad, bg);
-    COLORREF fg;
-    if (style == 1) fg = RGB(0x08, 0x0A, 0x12);
-    else if (style == 3) fg = RGB(0xFF, 0xFF, 0xFF);
-    else if (style == 2 && hot) fg = RGB(0xFF, 0x9A, 0xA8);
-    else fg = hot ? g_notch.cText : g_notch.cSecondary;
-    HFONT font = (style == 1 || style == 3) ? g_notch.calmBodyBold : g_notch.calmBody;
-    DrawNotchLabel(dc, text, r, font, fg, 1);
-}
-
-
-void DrawTextLines(HDC dc, const std::wstring& text, const RECT& rect, HFONT font, COLORREF color,
-                   int lineHeight, bool centered = false) {
-    // Word-wrap into lines that fit, draw centered vertically-ish from top.
-    // Measure with GDI+ using the same font DrawNotchLabel draws with: GDI's
-    // GetTextExtentPoint32W reports narrower runs for the serif face, which
-    // let a line through the wrap test only to have it ellipsized on screen.
-    LOGFONTW lf{};
-    GetObjectW(font, sizeof(lf), &lf);
-    Gdiplus::FontFamily family(lf.lfFaceName);
-    INT style = lf.lfWeight >= FW_SEMIBOLD ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
-    Gdiplus::Font measureFont(&family, static_cast<Gdiplus::REAL>(std::abs(lf.lfHeight)), style,
-                              Gdiplus::UnitPixel);
-    Gdiplus::Graphics measureG(dc);
-    measureG.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    Gdiplus::StringFormat measureFmt;
-    measureFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    auto textWidth = [&](const std::wstring& s) {
-        Gdiplus::RectF box;
-        measureG.MeasureString(s.c_str(), -1, &measureFont, Gdiplus::PointF(0.0f, 0.0f),
-                               &measureFmt, &box);
-        return static_cast<int>(std::ceil(box.Width));
-    };
-    int avail = rect.right - rect.left;
-    std::vector<std::wstring> lines;
-    std::wstring cur;
-    size_t start = 0;
-    auto flushWord = [&](std::wstring word) {
-        std::wstring trial = cur.empty() ? word : cur + L" " + word;
-        if (textWidth(trial) > avail && !cur.empty()) {
-            lines.push_back(cur);
-            cur = word;
-        } else {
-            cur = trial;
-        }
-    };
-    while (start <= text.size()) {
-        size_t nl = text.find(L'\n', start);
-        std::wstring para = text.substr(start, nl == std::wstring::npos ? std::wstring::npos : nl - start);
-        size_t ps = 0;
-        while (ps <= para.size()) {
-            size_t sp = para.find(L' ', ps);
-            std::wstring word = para.substr(ps, sp == std::wstring::npos ? std::wstring::npos : sp - ps);
-            if (!word.empty()) flushWord(word);
-            if (sp == std::wstring::npos) break;
-            ps = sp + 1;
-        }
-        if (nl == std::wstring::npos) break;
-        if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
-        start = nl + 1;
-    }
-    if (!cur.empty()) lines.push_back(cur);
-    // Manual centering: measure each line and offset its draw rect so the
-    // glyphs land on the exact center (GDI+ center alignment drifts).
-    int maxLines = lineHeight > 0 ? (rect.bottom - rect.top) / lineHeight : 0;
-    int visible = std::min(static_cast<int>(lines.size()), maxLines);
-    int y = rect.top;
-    if (centered) {
-        int totalH = visible * lineHeight;
-        int availH = rect.bottom - rect.top;
-        if (totalH < availH) y = rect.top + (availH - totalH) / 2;
-    }
-    for (int li = 0; li < visible; ++li) {
-        std::wstring line = lines[static_cast<size_t>(li)];
-        // Last visible line with more behind it gets an ellipsis so clipped
-        // titles read as "more text" instead of a silently cut sentence.
-        if (li + 1 == visible && static_cast<int>(lines.size()) > visible) line += L"\x2026";
-        bool manual = false;
-        int lw = 0;
-        if (centered) {
-            lw = textWidth(line);
-            manual = lw <= rect.right - rect.left;
-        }
-        if (manual) {
-            int lx = rect.left + ((rect.right - rect.left) - lw) / 2;
-            DrawNotchLabel(dc, line, RECT{lx, y, lx + lw + S(16), y + lineHeight}, font, color, 0);
-        } else {
-            DrawNotchLabel(dc, line, RECT{rect.left, y, rect.right, y + lineHeight}, font, color,
-                           centered ? 1 : 0);
-        }
-        y += lineHeight;
-    }
-}
-
 
 COLORREF ScaleColor(COLORREF color, double factor);
 
@@ -1669,29 +1531,6 @@ void ScenicCard(HDC dc, const RECT& r, COLORREF top, COLORREF bottom, bool grass
 
 
 
-// Three compact screen dots replace the old icon cluster.
-void DrawChrome(HDC dc, int width) {
-    if (!g_notch.expanded) return;
-    static const int kScreens[3] = {SCR_HOME, SCR_CLIP, SCR_TIMER};
-    const int center = width / 2;
-    const int spacing = S(14);
-    const int dotY = S(15);
-    for (int i = 0; i < 3; ++i) {
-        const int cx = center + (i - 1) * spacing;
-        RECT hit{cx - S(8), S(5), cx + S(8), S(26)};
-        bool active = g_notch.screen == kScreens[i];
-        bool hot = ActionHot(A_Tab, kScreens[i]);
-        if (hot && !active) {
-            theme::FillEllipse(dc, RECT{cx - S(6), dotY - S(6), cx + S(6), dotY + S(6)},
-                               g_notch.cRaisedHover);
-        }
-        int radius = active ? S(3) : S(2);
-        COLORREF color = active ? RGB(0xF5, 0xF5, 0xF5) : g_notch.cMuted;
-        theme::FillEllipse(dc, RECT{cx - radius, dotY - radius, cx + radius, dotY + radius}, color);
-        RegAction(hit, A_Tab, kScreens[i]);
-    }
-}
-
 void PaintHome(HDC dc, int width, int height) {
     (void)height;
     int pad = S(18);
@@ -1766,504 +1605,6 @@ void PaintHome(HDC dc, int width, int height) {
 
 
 
-void PaintPanelCanvas(HDC dc, int width, int height) {
-    Gdiplus::Graphics g(dc);
-    Gdiplus::LinearGradientBrush bg(Gdiplus::Point(0, 0), Gdiplus::Point(0, height),
-                                    ToGdiColor(RGB(0x23, 0x24, 0x27)),
-                                    ToGdiColor(RGB(0x0B, 0x0C, 0x0F)));
-    const Gdiplus::Color stops[3] = {ToGdiColor(RGB(0x23, 0x24, 0x27)),
-                                     ToGdiColor(RGB(0x16, 0x18, 0x1B)),
-                                     ToGdiColor(RGB(0x0B, 0x0C, 0x0F))};
-    const Gdiplus::REAL positions[3] = {0.0f, 0.52f, 1.0f};
-    bg.SetInterpolationColors(stops, positions, 3);
-    g.FillRectangle(&bg, 0, 0, width, height);
-}
-
-void PaintTimer(HDC dc, int width, int height) {
-    const int pad = S(18);
-    const int bottom = height - S(12);
-    const int modeY = S(40);
-    const int modeH = S(24);
-    PaintPanelCanvas(dc, width, height);
-    {
-        const wchar_t* labels[4] = {L"Countdown", L"Stopwatch", L"Focus", L"Alarms"};
-        RECT track{pad, modeY, width - pad, modeY + modeH};
-        theme::FillRound(dc, track, modeH / 2, RGB(0x1A, 0x1A, 0x1B));
-        int segmentW = (track.right - track.left - S(4)) / 4;
-        for (int i = 0; i < 4; ++i) {
-            RECT segment{track.left + S(2) + i * segmentW, track.top + S(2),
-                         track.left + S(2) + (i + 1) * segmentW, track.bottom - S(2)};
-            bool active = g_notch.timerMode == i;
-            bool hot = ActionHot(A_ModeTab, i);
-            if (active) theme::FillRound(dc, segment, S(10), RGB(0xF2, 0xF2, 0xF4));
-            else if (hot) theme::FillRound(dc, segment, S(10), g_notch.cRaisedHover);
-            DrawNotchLabel(dc, labels[i], segment,
-                           active ? g_notch.calmMetaBold : g_notch.calmMeta,
-                           active ? RGB(0x12, 0x12, 0x14) : g_notch.cSecondary, 1);
-            RegAction(segment, A_ModeTab, i);
-        }
-    }
-
-    if (g_notch.timerMode == 0) {
-        const wchar_t* labels[6] = {L"1m", L"5m", L"10m", L"15m", L"30m", L"Custom"};
-        if (g_notch.timers.empty()) {
-            DrawNotchLabel(dc, L"Start a timer",
-                           RECT{pad, S(70), width - pad, S(89)},
-                           g_notch.calmMetaBold, g_notch.cSecondary, 0);
-            const int columns = 3;
-            const int gapX = S(8), gapY = S(8);
-            const int tileW = (width - pad * 2 - gapX * 2) / columns;
-            const int tileH = S(34), gridY = S(94);
-            for (int i = 0; i < 6; ++i) {
-                int col = i % columns, row = i / columns;
-                int x = pad + col * (tileW + gapX);
-                int y = gridY + row * (tileH + gapY);
-                RECT source{x, y, x + tileW, y + tileH};
-                int action = RegAction(source, i < 5 ? A_TimerChip : A_AlarmAdd, i);
-                RECT tile = PressShrink(source, action);
-                bool hot = ActionHot(i < 5 ? A_TimerChip : A_AlarmAdd, i);
-                theme::FillRound(dc, tile, S(8), hot ? RGB(0x24, 0x25, 0x28)
-                                                     : RGB(0x18, 0x19, 0x1B));
-                theme::StrokeRound(dc, tile, S(8), g_notch.cHairline, 1.0f);
-                DrawNotchLabel(dc, i == 5 ? L"Custom duration" : labels[i], tile,
-                               g_notch.calmBodyBold, g_notch.cText, 1);
-            }
-            return;
-        }
-        const int gap = S(4);
-        const int chipY = S(72), chipH = S(22);
-        const int chipW = (width - pad * 2 - gap * 5) / 6;
-        for (int i = 0; i < 6; ++i) {
-            int x = pad + i * (chipW + gap);
-            Btn(dc, RECT{x, chipY, x + chipW, chipY + chipH}, labels[i],
-                i < 5 ? A_TimerChip : A_AlarmAdd, i, 0);
-        }
-        const int rowY = S(96), rowH = S(34), rowGap = S(2);
-        for (int i = 0; i < static_cast<int>(g_notch.timers.size()) && i < 2; ++i) {
-            CountdownTimer& timer = g_notch.timers[static_cast<size_t>(i)];
-            int y = rowY + i * (rowH + rowGap);
-            RECT row{pad, y, width - pad, y + rowH};
-            theme::FillRound(dc, row, S(8), RGB(0x14, 0x14, 0x15));
-            ULONGLONG remaining = CountdownRemainingMs(timer);
-            std::wstring time = timer.state == 3 ? L"Time's up" : FormatRemaining(remaining);
-            DrawNotchLabel(dc, time, RECT{row.left + S(9), row.top + S(2), row.left + S(88),
-                                          row.top + S(23)},
-                           g_notch.calmBodyBold, timer.state == 3 ? kBlue : g_notch.cText, 0);
-            const wchar_t* state = timer.state == 1 ? L"Running" : timer.state == 2 ? L"Paused" : L"Done";
-            DrawNotchLabel(dc, state, RECT{row.left + S(91), row.top + S(2), row.right - S(104),
-                                           row.top + S(22)},
-                           g_notch.calmMeta, g_notch.cMuted, 0);
-            RECT progress{row.left + S(9), row.bottom - S(7), row.right - S(101), row.bottom - S(4)};
-            theme::FillRound(dc, progress, S(2), RGB(0x2B, 0x2B, 0x2C));
-            double fraction = timer.total ? 1.0 - static_cast<double>(remaining) /
-                                                     static_cast<double>(timer.total) : 0.0;
-            fraction = std::max(0.0, std::min(fraction, 1.0));
-            RECT fill = progress;
-            fill.right = fill.left + static_cast<int>((fill.right - fill.left) * fraction);
-            if (fill.right > fill.left) theme::FillRound(dc, fill, S(2), kBlue);
-            if (timer.state == 3) {
-                Btn(dc, RECT{row.right - S(72), row.top + S(7), row.right - S(7), row.bottom - S(7)},
-                    L"Dismiss", A_TimerDismiss, i, 1);
-            } else {
-                Btn(dc, RECT{row.right - S(96), row.top + S(7), row.right - S(43), row.bottom - S(7)},
-                    timer.state == 1 ? L"Pause" : L"Resume", A_TimerPause, i, 1);
-                Btn(dc, RECT{row.right - S(38), row.top + S(7), row.right - S(7), row.bottom - S(7)},
-                    L"×", A_TimerCancel, i, 0);
-            }
-        }
-        if (g_notch.timers.size() > 2) {
-            DrawNotchLabel(dc, L"More timers in the app",
-                           RECT{pad, bottom - S(15), width - pad, bottom},
-                           g_notch.calmMeta, g_notch.cMuted, 1);
-        }
-        return;
-    }
-
-    if (g_notch.timerMode == 1 || g_notch.timerMode == 2) {
-        bool focus = g_notch.timerMode == 2;
-        RECT card{pad, S(72), width - pad, bottom};
-        theme::FillRound(dc, card, S(12), RGB(0x13, 0x13, 0x14));
-        theme::StrokeRound(dc, card, S(12), g_notch.cHairline, 1.0f);
-        std::wstring display;
-        std::wstring state;
-        if (!focus) {
-            display = FormatRemaining(StopwatchElapsedMs());
-            state = g_notch.swRunning ? L"Stopwatch running" : L"Stopwatch ready";
-        } else {
-            ULONGLONG remaining = FocusRemainingMs();
-            ULONGLONG total = g_notch.focusWork ? 25ULL * 60 * 1000 : 5ULL * 60 * 1000;
-            if (g_notch.focusPausedMs) total = g_notch.focusPausedMs;
-            if (!remaining) remaining = total;
-            display = FormatRemaining(remaining);
-            state = std::wstring(g_notch.focusWork ? L"Focus" : L"Break") + L" · " +
-                    std::to_wstring(g_notch.focusSessions) + L" sessions";
-            RECT track{card.left + S(16), card.top + S(60), card.right - S(16), card.top + S(64)};
-            theme::FillRound(dc, track, S(2), RGB(0x2B, 0x2B, 0x2C));
-            double fraction = total ? 1.0 - static_cast<double>(remaining) / static_cast<double>(total) : 0;
-            fraction = std::max(0.0, std::min(fraction, 1.0));
-            RECT fill = track;
-            fill.right = fill.left + static_cast<int>((fill.right - fill.left) * fraction);
-            if (fill.right > fill.left) theme::FillRound(dc, fill, S(2), RGB(0x80, 0xA9, 0xF8));
-        }
-        DrawNotchLabel(dc, display, RECT{card.left + S(12), card.top + S(4),
-                                          card.right - S(12), card.top + S(43)},
-                       g_notch.calmBodyBold, g_notch.cText, 1);
-        DrawNotchLabel(dc, state, RECT{card.left + S(10), card.top + S(42),
-                                       card.right - S(10), card.top + S(60)},
-                       g_notch.calmMeta, g_notch.cMuted, 1);
-        const int buttonY = card.bottom - S(34);
-        const int buttonW = S(112), buttonH = S(26), buttonGap = S(8);
-        int x0 = (width - buttonW * 2 - buttonGap) / 2;
-        Btn(dc, RECT{x0, buttonY, x0 + buttonW, buttonY + buttonH},
-            focus ? (g_notch.focusRunning ? L"Pause" : L"Start")
-                  : (g_notch.swRunning ? L"Pause" : L"Start"),
-            focus ? A_FocusToggle : A_SWToggle, 0, 1);
-        Btn(dc, RECT{x0 + buttonW + buttonGap, buttonY,
-                     x0 + buttonW * 2 + buttonGap, buttonY + buttonH},
-            L"Reset", focus ? A_FocusReset : A_SWReset, 0, 0);
-        return;
-    }
-
-    // Alarms fit into the same short panel; the add action stays in the heading.
-    DrawNotchLabel(dc, L"Alarms", RECT{pad, S(73), pad + S(100), S(96)},
-                   SerifFont(), g_notch.cText, 0);
-    Btn(dc, RECT{width - pad - S(76), S(72), width - pad, S(95)},
-        L"+ Alarm", A_AlarmAdd, 0, 1);
-    int y = S(99);
-    if (g_notch.ringingAlarm >= 0) {
-        RECT banner{pad, y, width - pad, y + S(28)};
-        theme::FillRound(dc, banner, S(7), RGB(0x1B, 0x2D, 0x4C));
-        AlarmItem& alarm = g_notch.alarms[static_cast<size_t>(g_notch.ringingAlarm)];
-        wchar_t text[32]{};
-        swprintf_s(text, L"Alarm %02d:%02d", alarm.hour, alarm.minute);
-        DrawNotchLabel(dc, text, RECT{banner.left + S(8), banner.top, banner.left + S(100), banner.bottom},
-                       g_notch.calmMetaBold, g_notch.cText, 0);
-        Btn(dc, RECT{banner.right - S(132), banner.top + S(3), banner.right - S(72), banner.bottom - S(3)},
-            L"Snooze", A_AlarmSnooze, 0, 0);
-        Btn(dc, RECT{banner.right - S(66), banner.top + S(3), banner.right - S(5), banner.bottom - S(3)},
-            L"Dismiss", A_AlarmDismiss, 0, 1);
-        y += S(32);
-    }
-    if (g_notch.alarms.empty()) {
-        DrawNotchLabel(dc, L"No alarms set",
-                       RECT{pad, y + S(4), width - pad, bottom},
-                       g_notch.calmMeta, g_notch.cMuted, 1);
-    }
-    const int rowH = S(24), rowGap = S(2);
-    for (int i = 0; i < static_cast<int>(g_notch.alarms.size()); ++i) {
-        int rowBottom = y + rowH;
-        if (rowBottom > bottom) break;
-        AlarmItem& alarm = g_notch.alarms[static_cast<size_t>(i)];
-        RECT row{pad, y, width - pad, rowBottom};
-        if (ActionHot(A_AlarmToggle, i)) theme::FillRound(dc, row, S(6), RGB(0x18, 0x18, 0x19));
-        wchar_t time[16]{};
-        swprintf_s(time, L"%02d:%02d", alarm.hour, alarm.minute);
-        DrawNotchLabel(dc, time, RECT{row.left + S(8), row.top, row.left + S(66), row.bottom},
-                       g_notch.calmBodyBold, alarm.enabled ? g_notch.cText : g_notch.cMuted, 0);
-        DrawNotchLabel(dc, alarm.enabled ? L"Daily" : L"Off",
-                       RECT{row.left + S(70), row.top, row.right - S(95), row.bottom},
-                       g_notch.calmMeta, g_notch.cMuted, 0);
-        RegAction(row, A_AlarmToggle, i);
-        Btn(dc, RECT{row.right - S(78), row.top + S(2), row.right - S(34), row.bottom - S(2)},
-            alarm.enabled ? L"On" : L"Off", A_AlarmToggle, i, alarm.enabled ? 1 : 0);
-        Btn(dc, RECT{row.right - S(29), row.top + S(2), row.right - S(2), row.bottom - S(2)},
-            L"×", A_AlarmDel, i, 2);
-        y += rowH + rowGap;
-    }
-}
-
-void PaintClipboard(HDC dc, int width, int height) {
-    const int pad = S(18);
-    const int bottom = height - S(12);
-    const int headerY = S(5);
-    const int contentY = S(42);
-    PaintPanelCanvas(dc, width, height);
-
-    std::vector<int> idxs;
-    for (int i = 0; i < static_cast<int>(g_notch.clips.size()); ++i) {
-        const ClipItem& c = g_notch.clips[static_cast<size_t>(i)];
-        bool ok = true;
-        if (g_notch.clipFilter == 1 && !c.pinned) ok = false;
-        if (g_notch.clipFilter == 2 && c.kind != 0) ok = false;
-        if (g_notch.clipFilter == 3 && c.kind != 1) ok = false;
-        if (g_notch.clipFilter == 4 && c.kind != 2) ok = false;
-        if (ok && !g_notch.clipSearch.empty()) {
-            std::wstring hay = Lower(c.text + c.extra);
-            if (hay.find(Lower(g_notch.clipSearch)) == std::wstring::npos) ok = false;
-        }
-        if (ok) idxs.push_back(i);
-    }
-    auto measure = [&](const std::wstring& text, HFONT font) {
-        return static_cast<int>(theme::MeasureText(dc, text, font).cx);
-    };
-
-    const std::wstring title = L"Clipboard";
-    const int titleAreaW = S(104);
-    DrawNotchLabel(dc, title, RECT{pad, headerY, pad + titleAreaW, headerY + S(25)},
-                   SerifFont(), g_notch.cText, 0);
-    bool filtered = g_notch.clipFilter != 0 || !g_notch.clipSearch.empty();
-    std::wstring count = filtered
-                             ? std::to_wstring(idxs.size()) + L" of " +
-                                   std::to_wstring(g_notch.clips.size())
-                             : std::to_wstring(g_notch.clips.size()) + L" clips";
-    int countW = measure(count, g_notch.calmMetaBold) + S(12);
-    RECT countR{pad + titleAreaW + S(6), headerY + S(3),
-                pad + titleAreaW + S(6) + countW, headerY + S(22)};
-    theme::FillRound(dc, countR, S(9), g_notch.cRaised);
-    DrawNotchLabel(dc, count, countR, g_notch.calmMetaBold, g_notch.cSecondary, 1);
-
-    const int searchW = S(154);
-    RECT search{width - pad - searchW, headerY + S(1), width - pad, headerY + S(23)};
-    bool editingSearch = g_notch.clipEditSearch;
-    bool searchHot = editingSearch || ActionHot(A_ClipSearch, 0);
-    theme::FillRound(dc, search, S(11), g_notch.cRaised);
-    theme::StrokeRound(dc, search, S(11), editingSearch ? kBlue : g_notch.cHairline,
-                       editingSearch ? 1.3f : 1.0f);
-    {
-        int cx = search.left + S(11);
-        int cy = (search.top + search.bottom) / 2;
-        int radius = S(4);
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::Pen pen(ToGdiColor(searchHot ? g_notch.cSecondary : g_notch.cMuted),
-                         static_cast<Gdiplus::REAL>(std::max(1, S(1))));
-        pen.SetStartCap(Gdiplus::LineCapRound);
-        pen.SetEndCap(Gdiplus::LineCapRound);
-        g.DrawEllipse(&pen, cx - radius, cy - radius, radius * 2, radius * 2);
-        g.DrawLine(&pen, cx + radius - S(1), cy + radius - S(1), cx + radius + S(3),
-                   cy + radius + S(3));
-    }
-    const int searchTextX = search.left + S(23);
-    bool hasQuery = !g_notch.clipSearch.empty();
-    if (editingSearch) {
-        int saved = SaveDC(dc);
-        HRGN clip = CreateRoundRectRgn(search.left, search.top, search.right + 1,
-                                       search.bottom + 1, S(22), S(22));
-        SelectClipRgn(dc, clip);
-        std::wstring draft = g_notch.clipEditText;
-        int caretW = measure(draft.substr(0, static_cast<size_t>(g_notch.clipEditCaret)),
-                             g_notch.calmMeta);
-        bool empty = draft.empty();
-        DrawNotchLabel(dc, empty ? L"Search" : draft,
-                       RECT{searchTextX, search.top, search.right - S(7), search.bottom},
-                       g_notch.calmMeta, empty ? g_notch.cMuted : g_notch.cText, 0);
-        if ((GetTickCount64() / 530) % 2 == 0) {
-            int caretX = searchTextX + caretW;
-            theme::FillSolid(dc, RECT{caretX, search.top + S(5), caretX + 1,
-                                      search.bottom - S(5)}, g_notch.cText);
-        }
-        RestoreDC(dc, saved);
-        DeleteObject(clip);
-    } else {
-        DrawNotchLabel(dc, hasQuery ? g_notch.clipSearch : L"Search",
-                       RECT{searchTextX, search.top, search.right - (hasQuery ? S(20) : S(6)),
-                            search.bottom},
-                       g_notch.calmMeta, hasQuery ? g_notch.cText : g_notch.cMuted, 0);
-    }
-    RegAction(search, A_ClipSearch, 0);
-    if (hasQuery && !editingSearch) {
-        RECT clear{search.right - S(20), search.top + S(3), search.right - S(3),
-                   search.bottom - S(3)};
-        DrawNotchLabel(dc, L"\xD7", clear, g_notch.calmBodyBold, g_notch.cMuted, 1);
-        RegAction(clear, A_ClipSearchClear, 0);
-    }
-
-    const int cardGap = S(8);
-    const int visibleItems = 3;
-    const int cardW = (width - pad * 2 - cardGap * (visibleItems - 1)) / visibleItems;
-    const int cardH = bottom - contentY - S(5);
-    const int maxScroll = std::max(0, static_cast<int>(idxs.size()) - visibleItems);
-    g_notch.clipMaxScroll = maxScroll;
-    g_notch.clipScroll = std::max(0, std::min(g_notch.clipScroll, maxScroll));
-
-    if (g_notch.clipEditAdd) {
-        RECT editor{pad, contentY, width - pad, bottom};
-        theme::FillRound(dc, editor, S(9), g_notch.cRaised);
-        theme::StrokeRound(dc, editor, S(9), kBlue, 1.2f);
-        RegAction(editor, A_ClipAddField, 0);
-        const int textX = editor.left + S(10);
-        const int textY = editor.top + S(6);
-        bool empty = g_notch.clipEditText.empty();
-        DrawNotchLabel(dc, empty ? L"Type or paste text" : g_notch.clipEditText,
-                       RECT{textX, textY, editor.right - S(10), textY + S(18)},
-                       g_notch.calmBody, empty ? g_notch.cMuted : g_notch.cText, 0);
-        if ((GetTickCount64() / 530) % 2 == 0) {
-            int caretX = textX;
-            if (!empty) {
-                caretX += measure(g_notch.clipEditText.substr(
-                                      0, static_cast<size_t>(g_notch.clipEditCaret)),
-                                  g_notch.calmBody);
-            }
-            theme::FillSolid(dc, RECT{caretX, textY + S(1), caretX + 1, textY + S(17)},
-                             g_notch.cText);
-        }
-        DrawNotchLabel(dc, L"Enter saves · Esc cancels",
-                       RECT{textX, editor.bottom - S(22), editor.right - S(106), editor.bottom},
-                       g_notch.calmMeta, g_notch.cMuted, 0);
-        Btn(dc, RECT{editor.right - S(98), editor.bottom - S(22), editor.right - S(52),
-                     editor.bottom - S(2)}, L"Save", A_ClipAddSave, 0, 1);
-        Btn(dc, RECT{editor.right - S(48), editor.bottom - S(22), editor.right - S(2),
-                     editor.bottom - S(2)}, L"Cancel", A_ClipAddCancel, 0, 0);
-        return;
-    }
-
-    if (idxs.empty()) {
-        bool bare = g_notch.clipFilter == 0 && g_notch.clipSearch.empty();
-        DrawNotchLabel(dc, bare ? L"Nothing copied yet" : L"No clips match",
-                       RECT{pad, contentY + S(6), width - pad, bottom - S(24)},
-                       g_notch.calmBodyBold, g_notch.cSecondary, 1);
-        DrawNotchLabel(dc, bare ? L"Copy something to start a history"
-                                : L"Try a different search or filter",
-                       RECT{pad, contentY + S(28), width - pad, bottom},
-                       g_notch.calmMeta, g_notch.cMuted, 1);
-        return;
-    }
-
-    static std::map<std::wstring, Gdiplus::Bitmap*> thumbCache;
-    auto loadThumb = [&](const std::wstring& path) -> Gdiplus::Bitmap* {
-        auto it = thumbCache.find(path);
-        if (it != thumbCache.end()) return it->second;
-        auto* bitmap = new Gdiplus::Bitmap(path.c_str());
-        if (bitmap->GetLastStatus() != Gdiplus::Ok) {
-            delete bitmap;
-            return nullptr;
-        }
-        thumbCache[path] = bitmap;
-        return bitmap;
-    };
-    for (int visible = 0; visible < visibleItems; ++visible) {
-        int flat = g_notch.clipScroll + visible;
-        if (flat >= static_cast<int>(idxs.size())) break;
-        int i = idxs[static_cast<size_t>(flat)];
-        ClipItem& clip = g_notch.clips[static_cast<size_t>(i)];
-        int x = pad + visible * (cardW + cardGap);
-        int y = contentY;
-        RECT card{x, y, x + cardW, y + cardH};
-        const int radius = S(8);
-        const int footerH = S(19);
-        RECT preview{card.left + 1, card.top + 1, card.right - 1, card.bottom - footerH};
-        RECT footer{card.left + 1, card.bottom - footerH, card.right - 1, card.bottom - 1};
-        bool hot = ActionHot(A_ClipCopy, i) || ActionHot(A_ClipPin, i) || ActionHot(A_ClipDel, i);
-        COLORREF surface = RGB(0x15, 0x15, 0x16);
-        theme::FillRound(dc, card, radius, surface);
-        if (clip.kind == 1) {
-            Gdiplus::Bitmap* bitmap = loadThumb(clip.text);
-            if (bitmap) {
-                RoundedClipGuard guard(dc, preview, radius);
-                Gdiplus::Graphics& g = guard.g;
-                g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-                UINT bw = bitmap->GetWidth(), bh = bitmap->GetHeight();
-                if (bw && bh) {
-                    int pw = preview.right - preview.left, ph = preview.bottom - preview.top;
-                    double scale = std::max(static_cast<double>(pw) / bw,
-                                            static_cast<double>(ph) / bh);
-                    int dw = static_cast<int>(bw * scale), dh = static_cast<int>(bh * scale);
-                    g.DrawImage(bitmap, Gdiplus::Rect(preview.left - (dw - pw) / 2,
-                                                      preview.top - (dh - ph) / 2, dw, dh));
-                }
-            } else {
-                theme::FillRound(dc, preview, radius, g_notch.cRaisedHover);
-                DrawNotchLabel(dc, L"Image", preview, g_notch.calmMeta, g_notch.cMuted, 1);
-            }
-        } else if (clip.kind == 2) {
-            theme::FillRound(dc, preview, radius, RGB(0x18, 0x18, 0x19));
-            std::wstring name = FileNameOf(clip.text);
-            DrawTextLines(dc, name.empty() ? clip.text : name,
-                          RECT{preview.left + S(8), preview.top + S(5),
-                               preview.right - S(8), preview.bottom - S(4)},
-                          g_notch.calmMeta, g_notch.cText, S(14), false);
-        } else {
-            theme::FillRound(dc, preview, radius, RGB(0x18, 0x18, 0x19));
-            DrawTextLines(dc, clip.text,
-                          RECT{preview.left + S(8), preview.top + S(5),
-                               preview.right - S(8), preview.bottom - S(4)},
-                          g_notch.calmMeta, g_notch.cText, S(14), false);
-        }
-        theme::FillSolid(dc, RECT{footer.left + S(7), footer.top, footer.right - S(7),
-                                  footer.top + 1}, g_notch.cHairline);
-        const wchar_t* kind = clip.kind == 1 ? L"Img" : (clip.kind == 2 ? L"File" : L"Text");
-        DrawNotchLabel(dc, kind,
-                       RECT{footer.left + S(7), footer.top, footer.left + S(46), footer.bottom},
-                       g_notch.calmMetaBold, g_notch.cSecondary, 0);
-        RECT pin{card.right - S(39), footer.top + S(1), card.right - S(21), footer.bottom - S(1)};
-        RECT del{card.right - S(20), footer.top + S(1), card.right - S(2), footer.bottom - S(1)};
-        bool pinHot = ActionHot(A_ClipPin, i), delHot = ActionHot(A_ClipDel, i);
-        if (pinHot) theme::FillRound(dc, pin, S(4), g_notch.cRaisedHover);
-        if (delHot) theme::FillRound(dc, del, S(4), g_notch.cRaisedHover);
-        if (clip.pinned || hot) {
-            int cx = (pin.left + pin.right) / 2, cy = (pin.top + pin.bottom) / 2;
-            Gdiplus::PointF points[10];
-            for (int k = 0; k < 10; ++k) {
-                double angle = -3.14159265358979323846 / 2.0 + k * 3.14159265358979323846 / 5.0;
-                double r = (k % 2 == 0) ? S(4) : S(2);
-                points[k] = Gdiplus::PointF(static_cast<Gdiplus::REAL>(cx + std::cos(angle) * r),
-                                             static_cast<Gdiplus::REAL>(cy + std::sin(angle) * r));
-            }
-            Gdiplus::Graphics g(dc);
-            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            Gdiplus::GraphicsPath star;
-            star.AddLines(points, 10);
-            star.CloseFigure();
-            Gdiplus::SolidBrush brush(ToGdiColor(clip.pinned ? kBlue : g_notch.cMuted));
-            g.FillPath(&brush, &star);
-        }
-        if (hot) DrawNotchLabel(dc, L"\xD7", del, g_notch.calmBody, g_notch.cMuted, 1);
-        bool justCopied = g_notch.clipPreview == i;
-        if (ActionHot(A_ClipCopy, i) || justCopied) {
-            const wchar_t* copyLabel = justCopied ? L"Copied" : L"Copy";
-            const int chipW = justCopied ? S(48) : S(40);
-            RECT copyChip{preview.right - chipW - S(5), preview.top + S(4),
-                          preview.right - S(5), preview.top + S(4) + S(18)};
-            theme::FillRound(dc, copyChip, S(6), RGB(0x0B, 0x0C, 0x0F));
-            DrawNotchLabel(dc, copyLabel, copyChip, g_notch.calmMetaBold,
-                           RGB(0xF0, 0xF0, 0xF2), 1);
-        }
-        RegAction(card, A_ClipCopy, i);
-        RegAction(pin, A_ClipPin, i);
-        RegAction(del, A_ClipDel, i);
-        theme::StrokeRound(dc, card, radius, hot ? g_notch.cSecondary : g_notch.cHairline,
-                           hot ? 1.0f : 0.8f);
-    }
-    if (maxScroll > 0) {
-        RECT track{pad, bottom - S(2), width - pad, bottom};
-        theme::FillRound(dc, track, S(1), g_notch.cHairline);
-        int trackW = track.right - track.left;
-        int thumbW = std::max(S(34), trackW * visibleItems / static_cast<int>(idxs.size()));
-        int thumbX = track.left + (trackW - thumbW) * g_notch.clipScroll / maxScroll;
-        RECT thumb{thumbX, track.top, thumbX + thumbW, track.bottom};
-        theme::FillRound(dc, thumb, S(1), g_notch.clipDrag ? g_notch.cText : g_notch.cMuted);
-        RegAction(RECT{track.left, track.top - S(4), track.right, track.bottom + S(4)},
-                  A_ClipScrollTrack, 0);
-    }
-}
-
-void PaintScreenById(HDC dc, int width, int height, int scr) {
-    switch (scr) {
-    case SCR_CLIP: PaintClipboard(dc, width, height); break;
-    case SCR_TIMER: PaintTimer(dc, width, height); break;
-    default: PaintHome(dc, width, height); break;
-    }
-}
-
-
-void SwitchScreen(int to) {
-    if (to < 0 || to >= kScreenCount) to = SCR_HOME;
-    if (to == g_notch.screen && !g_notch.transitioning) return;
-    if (g_notch.transitioning) {
-        g_notch.screen = to;
-        g_notch.transitioning = false;
-    } else {
-        g_notch.transFrom = g_notch.screen;
-        g_notch.screen = to;
-        g_notch.transStart = GetTickCount64();
-        g_notch.transitioning = true;
-    }
-    // Panel height follows the screen. Mid-flight is fine: the spring
-    // retargets keeping its velocity.
-    if (g_notch.expanded) RetargetToTarget();
-    if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
-}
-
 void StartCustomTimerMs(ULONGLONG ms) {
     if (ms == 0) return;
     if (static_cast<int>(g_notch.timers.size()) >= 8) {
@@ -2292,7 +1633,6 @@ void FinishTimerAt(int index) {
     g_notch.timers[static_cast<size_t>(index)].state = 3;
     g_notch.timerMode = 0;
     g_notch.peekUntil = GetTickCount64() + 6000;
-    SwitchScreen(SCR_TIMER);
     if (!g_notch.expanded) Expand(false);
     MessageBeep(MB_OK);
     if (g_notch.hwnd) InvalidateRect(g_notch.hwnd, nullptr, FALSE);
@@ -2334,9 +1674,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
         // so offset shadow steps only survived as banded crescents along
         // the bottom corners (the visible "shadow line" artifact). The
         // antialiased path edge alone gives a clean, smooth corner.
-        bool musicAmbient = g_notch.screen == SCR_HOME ||
-                            (g_notch.transitioning && g_notch.transFrom == SCR_HOME);
-        if (musicAmbient && g_notch.music.hasTint) {
+        if (g_notch.music.hasTint) {
             // Keep a visible trace of the album palette in the compact pill;
             // increase it gently as the surface expands.
             const double topTint = 0.36 + 0.19 * f;
@@ -2362,10 +1700,8 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     if (clip) SelectClipRgn(memory, clip);
 
     auto drawGlow = [&]() {
-        bool musicAmbient = g_notch.screen == SCR_HOME ||
-                            (g_notch.transitioning && g_notch.transFrom == SCR_HOME);
-        if (!musicAmbient || !g_notch.music.hasTint ||
-            g_notch.animating) return; // glow is ambient dressing; skip mid-morph (it's a soft radial tint, restore is invisible)
+        if (!g_notch.music.hasTint ||
+            g_notch.animating) return; // glow is ambient dressing; skip mid-morph
         int cx = S(80);
         int cy = S(90);
         int rx = S(180);
@@ -2388,55 +1724,16 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     };
 
     g_notch.actions.clear();
-    auto paintScreen = [&](HDC target, int scr) {
-        PaintScreenById(target, rc.right, rc.bottom, scr);
-    };
-
     if (!g_notch.expanded && f < 0.55) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else if (g_notch.expanded && f >= 0.55) {
         drawGlow();
-        if (g_notch.transitioning) {
-            paintScreen(memory, g_notch.transFrom);
-            double t = static_cast<double>(GetTickCount64() - g_notch.transStart) / 240.0;
-            if (t < 0.0) t = 0.0;
-            if (t > 1.0) t = 1.0;
-            double ease = 1.0 - std::pow(1.0 - t, 3.0);
-            if (ease > 0.01) {
-                HDC tmpDC = CreateCompatibleDC(memory);
-                HBITMAP tmpBmp = CreateCompatibleBitmap(memory, rc.right, rc.bottom);
-                HGDIOBJ told = SelectObject(tmpDC, tmpBmp);
-                SelectClipRgn(tmpDC, clip);
-                paintScreen(tmpDC, g_notch.screen);
-                SelectClipRgn(tmpDC, nullptr);
-                SelectObject(tmpDC, told);
-                {
-                    Gdiplus::Bitmap incoming(tmpBmp, nullptr);
-                    Gdiplus::Graphics g2(memory);
-                    g2.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                    Gdiplus::ImageAttributes attrs;
-                    Gdiplus::ColorMatrix cm{};
-                    cm.m[0][0] = cm.m[1][1] = cm.m[2][2] = 1.0f;
-                    cm.m[3][3] = static_cast<Gdiplus::REAL>(ease);
-                    attrs.SetColorMatrix(&cm);
-                    g2.DrawImage(&incoming, Gdiplus::Rect(0, 0, rc.right, rc.bottom), 0, 0,
-                                 rc.right, rc.bottom, Gdiplus::UnitPixel, &attrs);
-                }
-                DeleteObject(tmpBmp);
-                DeleteDC(tmpDC);
-            }
-        } else {
-            paintScreen(memory, g_notch.screen);
-        }
+        PaintHome(memory, rc.right, rc.bottom);
     } else if (g_notch.expanded) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else {
         drawGlow();
-        paintScreen(memory, g_notch.screen);
-    }
-
-    if (g_notch.expanded && f >= 0.55) {
-        DrawChrome(memory, rc.right);
+        PaintHome(memory, rc.right, rc.bottom);
     }
 
     // A restrained silhouette stroke separates the island from dark windows
@@ -2513,8 +1810,6 @@ void PresentFrame(int w, int h) {
 
     std::memset(g_notch.dibBits, 0, static_cast<size_t>(winW) * static_cast<size_t>(winH) * 4);
     RenderNotch(g_notch.dibDC, w, h, offsetX);
-
-    // DrawChrome above paints and registers the centered screen dots.
 
     RECT monitor = MonitorRect();
     int monLeft = static_cast<int>(monitor.left);
@@ -2594,7 +1889,6 @@ int HitTestActionIndex(POINT point) {
     if (!g_notch.expanded) return -1;
     for (int i = static_cast<int>(g_notch.actions.size()) - 1; i >= 0; --i) {
         RECT r = g_notch.actions[static_cast<size_t>(i)].rect;
-        if (g_notch.actions[static_cast<size_t>(i)].kind == A_Tab) InflateRect(&r, S(2), S(3));
         if (PtInRect(&r, point)) return i;
     }
     return -1;
@@ -3088,14 +2382,9 @@ void OnAnimTick() {
         Collapse();
     }
 
-    // Inline clipboard editing: commit when leaving the screen, and keep
-    // repainting so the caret blinks.
-    if (g_notch.clipEditSearch || g_notch.clipEditAdd) {
-        if (g_notch.screen != SCR_CLIP) {
-            EndClipEdit(true);
-        } else if (g_notch.hwnd) {
-            InvalidateRect(g_notch.hwnd, nullptr, FALSE);
-        }
+    // Keep an active inline editor responsive while the notch is expanded.
+    if ((g_notch.clipEditSearch || g_notch.clipEditAdd) && g_notch.hwnd) {
+        InvalidateRect(g_notch.hwnd, nullptr, FALSE);
     }
 
     // Safety: if a mouse-up was missed (alt-tab, capture loss), don't let
@@ -3109,12 +2398,6 @@ void OnAnimTick() {
         g_notch.scrubbing = false;
         InvalidateRect(g_notch.hwnd, nullptr, FALSE);
     }
-
-    if (g_notch.transitioning && now - g_notch.transStart >= 240) {
-        g_notch.transitioning = false;
-        RetargetToTarget();
-    }
-
 
     // Countdown finishes.
     for (int i = static_cast<int>(g_notch.timers.size()) - 1; i >= 0; --i) {
@@ -3144,7 +2427,6 @@ void OnAnimTick() {
             g_notch.focusDeadline = GetTickCount64() + g_notch.focusPausedMs;
         }
         g_notch.timerMode = 2;
-        SwitchScreen(SCR_TIMER);
         if (!g_notch.expanded) Expand(false);
         g_notch.peekUntil = GetTickCount64() + 6000;
     }
@@ -3165,7 +2447,6 @@ void OnAnimTick() {
                     a.lastFiredKey = dayKey;
                     g_notch.ringingAlarm = i;
                     g_notch.timerMode = 3;
-                    SwitchScreen(SCR_TIMER);
                     if (!g_notch.expanded) Expand(false);
                     g_notch.peekUntil = GetTickCount64() + 30000;
                     MessageBeep(MB_OK);
@@ -3220,11 +2501,8 @@ void OnAnimTick() {
     if (g_notch.userHidden || g_notch.fsHidden) return;
 
     bool needsPaint =
-                      g_notch.animating || g_notch.transitioning ||
+                      g_notch.animating ||
                       (g_notch.expanded && g_notch.music.hasSession && g_notch.music.playing) ||
-                      (g_notch.expanded && g_notch.screen == SCR_TIMER &&
-                       (SoonestTimerIndex() >= 0 || g_notch.swRunning || g_notch.focusRunning ||
-                        g_notch.ringingAlarm >= 0)) ||
                       (!g_notch.expanded && g_notch.music.playing &&
                        g_notch.music.hasSession && !g_notch.music.title.empty()) ||
                       (!g_notch.expanded && SoonestTimerIndex() >= 0) ||
@@ -3400,9 +2678,6 @@ void HandleAction(int index) {
     if (index < 0 || index >= static_cast<int>(g_notch.actions.size())) return;
     ActionRect a = g_notch.actions[static_cast<size_t>(index)];
     switch (a.kind) {
-    case A_Tab:
-        SwitchScreen(a.param);
-        return;
     case A_Prev: SendMediaCommand(0); return;
     case A_Play: SendMediaCommand(1); return;
     case A_Next: SendMediaCommand(2); return;
@@ -3433,10 +2708,6 @@ void HandleAction(int index) {
         return;
     case A_ClipAddField:
         return;
-    case A_ModeTab:
-        g_notch.timerMode = a.param;
-        SwitchScreen(SCR_TIMER);
-        break;
     case A_TimerChip: {
         static const int kMinutes[5] = {1, 5, 10, 15, 30};
         if (a.param >= 0 && a.param < 5) StartTimerMinutes(kMinutes[a.param]);
@@ -3815,29 +3086,8 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         return 0;
     }
 
-    case WM_MOUSEWHEEL: {
-        int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-        int steps = delta / 120;
-        if (steps == 0) steps = delta > 0 ? 1 : -1;
-        POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-        ScreenToClient(hwnd, &point);
-        bool overTabs = point.y < S(40);
-        int aidx = HitTestActionIndex(point);
-        if (aidx >= 0 && aidx < static_cast<int>(g_notch.actions.size()) &&
-            g_notch.actions[static_cast<size_t>(aidx)].kind == A_Tab) {
-            overTabs = true;
-        }
-        if (overTabs && g_notch.expanded) {
-            int next = g_notch.screen - steps;
-            next = (next % kScreenCount + kScreenCount) % kScreenCount;
-            SwitchScreen(next);
-            return 0;
-        }
-        int dir = steps > 0 ? -1 : 1;
-        if (g_notch.screen == SCR_CLIP) g_notch.clipScroll += dir;
-        InvalidateRect(hwnd, nullptr, FALSE);
+    case WM_MOUSEWHEEL:
         return 0;
-    }
 
     case WM_CLIPBOARDUPDATE: {
         if (!OpenClipboard(hwnd)) return 0;
@@ -3973,7 +3223,6 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         g_notch.userHidden = false;
         g_notch.fsHidden = false;
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SwitchScreen(SCR_HOME);
         Expand(true);
         PositionNotch(g_notch.curW, g_notch.curH);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -4071,7 +3320,6 @@ HWND CreateDesktopNotch(HWND mainWindow, HINSTANCE instance, int initialPermille
     g_notch.posFrac = static_cast<double>(permille) / 1000.0;
     // Startup state: collapsed compact pill resting on the Home (music)
     // screen; hover peeks it open, click pins it.
-    g_notch.screen = SCR_HOME;
     g_notch.expanded = false;
     g_notch.restCompact = true;
     g_notch.pinned = false;
