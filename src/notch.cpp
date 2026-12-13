@@ -901,7 +901,7 @@ CompactInfo GetCompactInfo(bool ignoreToast = false) {
 
 SizeWH CollapsedSize() {
     // Fixed outer width keeps the island steady as titles, timers and toasts change.
-    return {static_cast<double>(S(320)), static_cast<double>(S(kCollapsedH))};
+    return {static_cast<double>(S(280)), static_cast<double>(S(kCollapsedH))};
 }
 
 double ExpandedWidth();
@@ -1805,6 +1805,30 @@ void PaintTimer(HDC dc, int width, int height) {
 
     if (g_notch.timerMode == 0) {
         const wchar_t* labels[6] = {L"1m", L"5m", L"10m", L"15m", L"30m", L"Custom"};
+        if (g_notch.timers.empty()) {
+            DrawNotchLabel(dc, L"Start a timer",
+                           RECT{pad, S(70), width - pad, S(89)},
+                           g_notch.calmMetaBold, g_notch.cSecondary, 0);
+            const int columns = 3;
+            const int gapX = S(8), gapY = S(8);
+            const int tileW = (width - pad * 2 - gapX * 2) / columns;
+            const int tileH = S(34), gridY = S(94);
+            for (int i = 0; i < 6; ++i) {
+                int col = i % columns, row = i / columns;
+                int x = pad + col * (tileW + gapX);
+                int y = gridY + row * (tileH + gapY);
+                RECT source{x, y, x + tileW, y + tileH};
+                int action = RegAction(source, i < 5 ? A_TimerChip : A_AlarmAdd, i);
+                RECT tile = PressShrink(source, action);
+                bool hot = ActionHot(i < 5 ? A_TimerChip : A_AlarmAdd, i);
+                theme::FillRound(dc, tile, S(8), hot ? RGB(0x24, 0x25, 0x28)
+                                                     : RGB(0x18, 0x19, 0x1B));
+                theme::StrokeRound(dc, tile, S(8), g_notch.cHairline, 1.0f);
+                DrawNotchLabel(dc, i == 5 ? L"Custom duration" : labels[i], tile,
+                               g_notch.calmBodyBold, g_notch.cText, 1);
+            }
+            return;
+        }
         const int gap = S(4);
         const int chipY = S(72), chipH = S(22);
         const int chipW = (width - pad * 2 - gap * 5) / 6;
@@ -1812,12 +1836,6 @@ void PaintTimer(HDC dc, int width, int height) {
             int x = pad + i * (chipW + gap);
             Btn(dc, RECT{x, chipY, x + chipW, chipY + chipH}, labels[i],
                 i < 5 ? A_TimerChip : A_AlarmAdd, i, 0);
-        }
-        if (g_notch.timers.empty()) {
-            DrawNotchLabel(dc, L"Choose a duration to start",
-                           RECT{pad, S(108), width - pad, bottom - S(8)},
-                           g_notch.calmMeta, g_notch.cMuted, 1);
-            return;
         }
         const int rowY = S(96), rowH = S(34), rowGap = S(2);
         for (int i = 0; i < static_cast<int>(g_notch.timers.size()) && i < 2; ++i) {
