@@ -287,6 +287,8 @@ struct Notch {
     int edgeSide = 0; // -1 left strip, 0 none, 1 right strip
     int edgeAccum = 0; // accumulated vertical travel (px) in current strip
     ULONGLONG edgeLastTick = 0;
+    double edgeVel = 0; // EMA cursor velocity in strip (px/s, signed)
+    ULONGLONG edgeCoolUntil = 0; // track-skip re-arm deadline
 };
 
 Notch g_notch;
@@ -2428,8 +2430,9 @@ void OnAnimTick() {
         // — right edge: volume keys (down = quieter, up = louder); left
         // edge: track skips (down = next, up = previous). The top strip
         // is excluded (the notch lives there), travel must accumulate
-        // past a step while in the strip, and leaving the strip or
-        // pausing resets it, so parking/passing along an edge is inert.
+        // past a step while in the strip at sufficient speed (see the
+        // speed/distance logic below), and leaving the strip or pausing
+        // resets it, so parking/passing along an edge is inert.
         {
             int side = 0;
             int strip = std::max(2, S(2));
@@ -2442,30 +2445,67 @@ void OnAnimTick() {
             if (!active || side != g_notch.edgeSide) {
                 g_notch.edgeSide = side;
                 g_notch.edgeAccum = 0;
+                g_notch.edgeVel = 0;
+                g_notch.edgeCoolUntil = 0;
                 g_notch.edgeLastTick = now;
             } else {
-                if (now - g_notch.edgeLastTick > 800) g_notch.edgeAccum = 0;
+                // Speed/distance logic:
+                // - Velocity (EMA of per-tick dy/dt) distinguishes a
+                //   deliberate slide from creeping along the edge toward
+                //   a corner: below the speed floor nothing fires and
+                //   banked distance decays away instead of firing late.
+                // - Volume steps scale inversely with speed (fast flick =
+                //   bigger jump, slow slide = fine steps); track skips do
+                //   the opposite (fast flick = one skip, wider spacing).
+                // - A fired skip re-arms after a cooldown, so one long
+                //   slide cannot burn through several tracks.
+                double dtSec = static_cast<double>(now - g_notch.edgeLastTick) / 1000.0;
+                if (now - g_notch.edgeLastTick > 800) {
+                    g_notch.edgeAccum = 0;
+                    g_notch.edgeVel = 0;
+                }
                 g_notch.edgeLastTick = now;
-                g_notch.edgeAccum += tickDy;
+                if (dtSec < 0.001) dtSec = 0.001;
+                if (dtSec > 0.1) dtSec = 0.1;
+                double instVel = static_cast<double>(tickDy) / dtSec;
+                g_notch.edgeVel = g_notch.edgeVel * 0.65 + instVel * 0.35;
+                double speed = std::abs(g_notch.edgeVel);
+                if (tickDy > 1 || tickDy < -1) g_notch.edgeAccum += tickDy; // jitter deadzone
                 if (side > 0) {
-                    int step = std::max(8, S(36));
-                    while (g_notch.edgeAccum >= step) {
-                        SendVolumeKey(false);
-                        g_notch.edgeAccum -= step;
-                    }
-                    while (g_notch.edgeAccum <= -step) {
-                        SendVolumeKey(true);
-                        g_notch.edgeAccum += step;
+                    if (speed < 90.0) {
+                        g_notch.edgeAccum = g_notch.edgeAccum * 3 / 4; // creep: forget distance
+                    } else {
+                        double scale = std::clamp(500.0 / speed, 0.5, 1.75);
+                        int step = std::max(6, static_cast<int>(std::lround(S(36) * scale)));
+                        while (g_notch.edgeAccum >= step) {
+                            SendVolumeKey(false);
+                            g_notch.edgeAccum -= step;
+                        }
+                        while (g_notch.edgeAccum <= -step) {
+                            SendVolumeKey(true);
+                            g_notch.edgeAccum += step;
+                        }
                     }
                 } else {
-                    int step = std::max(16, S(72));
-                    while (g_notch.edgeAccum >= step) {
-                        SendMediaCommand(2); // next track
-                        g_notch.edgeAccum -= step;
-                    }
-                    while (g_notch.edgeAccum <= -step) {
-                        SendMediaCommand(0); // previous track
-                        g_notch.edgeAccum += step;
+                    if (speed < 150.0) {
+                        g_notch.edgeAccum = g_notch.edgeAccum * 3 / 4;
+                    } else if (now < g_notch.edgeCoolUntil) {
+                        g_notch.edgeAccum = 0; // re-arming after a skip: discard travel
+                    } else {
+                        double scale = std::clamp(speed / 500.0, 1.0, 2.0);
+                        int step = std::max(16, static_cast<int>(std::lround(S(72) * scale)));
+                        while (g_notch.edgeAccum >= step) {
+                            SendMediaCommand(2); // next track
+                            g_notch.edgeAccum -= step;
+                            g_notch.edgeCoolUntil = now + 250;
+                            break; // one skip per re-arm cycle
+                        }
+                        while (g_notch.edgeAccum <= -step) {
+                            SendMediaCommand(0); // previous track
+                            g_notch.edgeAccum += step;
+                            g_notch.edgeCoolUntil = now + 250;
+                            break;
+                        }
                     }
                 }
             }
