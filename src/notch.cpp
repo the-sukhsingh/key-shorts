@@ -278,6 +278,15 @@ struct Notch {
     RECT progressRect{};
     bool scrubbing = false;
     double scrubFrac = 0.0;
+
+    // Trackpad edge slides (see OnAnimTick): vertical travel accumulated
+    // while the cursor is pinned to a monitor side edge. Right edge drives
+    // volume keys, left edge skips tracks. Opt out with edgeslide=0 in
+    // notch_data.txt.
+    bool edgeSlide = true;
+    int edgeSide = 0; // -1 left strip, 0 none, 1 right strip
+    int edgeAccum = 0; // accumulated vertical travel (px) in current strip
+    ULONGLONG edgeLastTick = 0;
 };
 
 Notch g_notch;
@@ -308,7 +317,7 @@ std::wstring NotchDataPath() {
 }
 
 void SaveNotchData() {
-    std::wstring out;
+    std::wstring out = L"edgeslide=" + std::wstring(g_notch.edgeSlide ? L"1" : L"0") + L"\n";
     for (auto& a : g_notch.alarms) {
         out += L"alarm=" + std::to_wstring(a.hour) + L":" + std::to_wstring(a.minute) +
                L":" + (a.enabled ? L"1" : L"0") + L"\n";
@@ -325,7 +334,9 @@ void LoadNotchData() {
     std::wstring text;
     if (!ReadTextFile(NotchDataPath(), &text)) return;
     for (auto& line : SplitLines(text)) {
-        if (line.rfind(L"alarm=", 0) == 0) {
+        if (line.rfind(L"edgeslide=", 0) == 0) {
+            g_notch.edgeSlide = line.size() > 10 && line[10] == L'1';
+        } else if (line.rfind(L"alarm=", 0) == 0) {
             AlarmItem a;
             int h = 7, m = 0, en = 1;
             if (swscanf_s(line.c_str() + 6, L"%d:%d:%d", &h, &m, &en) >= 2) {
@@ -2323,6 +2334,19 @@ void SendMediaCommand(int command) {
 #endif
 }
 
+// Real volume keys (not WASAPI): Windows raises its volume flyout and
+// handles the endpoint step itself. Send by virtual key only — with a
+// scan code set, Windows translates the (easy-to-get-wrong) E0 scan code
+// instead, and volume-up silently does nothing.
+void SendVolumeKey(bool up) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = up ? VK_VOLUME_UP : VK_VOLUME_DOWN;
+    SendInput(1, &input, sizeof(input));
+    input.ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(1, &input, sizeof(input));
+}
+
 void SendSeek(std::int64_t ticks) {
 #if defined(_MSC_VER)
     SendSeekAsync(ticks);
@@ -2358,6 +2382,10 @@ void OnAnimTick() {
     {
         POINT cursor{};
         GetCursorPos(&cursor);
+        int tickDy = (g_notch.lastCursor.x || g_notch.lastCursor.y)
+                         ? cursor.y - g_notch.lastCursor.y
+                         : 0;
+        if (tickDy > 300 || tickDy < -300) tickDy = 0; // teleport, not a slide
         RECT windowRect{};
         GetWindowRect(g_notch.hwnd, &windowRect);
         int pillW = static_cast<int>(std::lround(g_notch.curW));
@@ -2393,6 +2421,54 @@ void OnAnimTick() {
             PositionNotch(g_notch.curW, g_notch.curH);
             SetWindowPos(g_notch.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+        }
+
+        // Trackpad edge slides: while the cursor stays pinned to a
+        // monitor side edge, accumulated vertical travel drives actions
+        // — right edge: volume keys (down = quieter, up = louder); left
+        // edge: track skips (down = next, up = previous). The top strip
+        // is excluded (the notch lives there), travel must accumulate
+        // past a step while in the strip, and leaving the strip or
+        // pausing resets it, so parking/passing along an edge is inert.
+        {
+            int side = 0;
+            int strip = std::max(2, S(2));
+            if (cursor.y >= monitor.top + S(60)) {
+                if (cursor.x >= monitor.right - strip) side = 1;
+                else if (cursor.x <= monitor.left + strip - 1) side = -1;
+            }
+            bool active = g_notch.edgeSlide && !g_notch.userHidden &&
+                          !g_notch.pressActive && side != 0;
+            if (!active || side != g_notch.edgeSide) {
+                g_notch.edgeSide = side;
+                g_notch.edgeAccum = 0;
+                g_notch.edgeLastTick = now;
+            } else {
+                if (now - g_notch.edgeLastTick > 800) g_notch.edgeAccum = 0;
+                g_notch.edgeLastTick = now;
+                g_notch.edgeAccum += tickDy;
+                if (side > 0) {
+                    int step = std::max(8, S(36));
+                    while (g_notch.edgeAccum >= step) {
+                        SendVolumeKey(false);
+                        g_notch.edgeAccum -= step;
+                    }
+                    while (g_notch.edgeAccum <= -step) {
+                        SendVolumeKey(true);
+                        g_notch.edgeAccum += step;
+                    }
+                } else {
+                    int step = std::max(16, S(72));
+                    while (g_notch.edgeAccum >= step) {
+                        SendMediaCommand(2); // next track
+                        g_notch.edgeAccum -= step;
+                    }
+                    while (g_notch.edgeAccum <= -step) {
+                        SendMediaCommand(0); // previous track
+                        g_notch.edgeAccum += step;
+                    }
+                }
+            }
         }
     }
 
