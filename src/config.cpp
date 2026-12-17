@@ -2,6 +2,8 @@
 #include "util.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <climits>
 #include <cstdlib>
 
 namespace {
@@ -14,9 +16,15 @@ bool ParseBool(const std::wstring& value, bool fallback) {
 }
 
 int ParseInt(const std::wstring& value, int fallback) {
+    // Keep the trimmed text alive: `end` points into it, so trimming inline
+    // in the wcstol call would leave `end` dangling at the next statement.
+    const std::wstring trimmed = Trim(value);
+    if (trimmed.empty()) return fallback;
+    errno = 0;
     wchar_t* end = nullptr;
-    long parsed = wcstol(Trim(value).c_str(), &end, 10);
-    if (!end || *end != L'\0') return fallback;
+    const long parsed = wcstol(trimmed.c_str(), &end, 10);
+    if (errno == ERANGE || !end || end == trimmed.c_str() || *end != L'\0') return fallback;
+    if (parsed > INT_MAX || parsed < INT_MIN) return fallback;
     return static_cast<int>(parsed);
 }
 
@@ -28,7 +36,7 @@ int ParseType(const std::wstring& value, int fallback) {
     if (v == L"sendkeys") return RT_SENDKEYS;
     if (v == L"spotify") return RT_SPOTIFY;
     int n = ParseInt(v, -1);
-    if (n >= RT_REMAP && n <= RT_SENDKEYS) return n;
+    if (n >= RT_REMAP && n <= RT_SPOTIFY) return n;
     return fallback;
 }
 
@@ -78,7 +86,11 @@ bool Config::Load() {
     std::wstring text;
     if (!ReadTextFile(ConfigPath(), &text)) return false;
 
-    Rule* current = nullptr;
+    // Rule sections are tracked by index, not by a Rule* into `rules`:
+    // push_back may reallocate the vector, which would leave a stored
+    // pointer dangling for the key lines that follow.
+    const size_t noRule = std::wstring::npos;
+    size_t currentIndex = noRule;
     for (const std::wstring& raw : SplitLines(text)) {
         std::wstring line = Trim(raw);
         if (line.empty() || line[0] == L'#' || line[0] == L';') continue;
@@ -87,9 +99,9 @@ bool Config::Load() {
             std::wstring section = Lower(line);
             if (section == L"[rule]") {
                 rules.push_back(Rule{});
-                current = &rules.back();
+                currentIndex = rules.size() - 1;
             } else {
-                current = nullptr;
+                currentIndex = noRule;
             }
             continue;
         }
@@ -99,19 +111,20 @@ bool Config::Load() {
         std::wstring key = Lower(Trim(line.substr(0, eq)));
         std::wstring value = UnescapeValue(Trim(line.substr(eq + 1)));
 
-        if (current) {
-            if (key == L"name") current->name = value;
-            else if (key == L"enabled") current->enabled = ParseBool(value, current->enabled);
-            else if (key == L"swallow") current->swallow = ParseBool(value, current->swallow);
-            else if (key == L"repeat") current->repeat = ParseBool(value, current->repeat);
-            else if (key == L"focus_existing") current->focusExisting = ParseBool(value, current->focusExisting);
-            else if (key == L"reuse_across_desktops") current->reuseAcrossDesktops = ParseBool(value, current->reuseAcrossDesktops);
-            else if (key == L"type") current->type = ParseType(value, current->type);
-            else if (key == L"trigger") current->trigger = value;
-            else if (key == L"target") current->target = value;
-            else if (key == L"args") current->args = value;
-            else if (key == L"scope") current->scope = ParseScope(value, current->scope);
-            else if (key == L"app") current->app = value;
+        if (currentIndex != noRule) {
+            Rule& current = rules[currentIndex];
+            if (key == L"name") current.name = value;
+            else if (key == L"enabled") current.enabled = ParseBool(value, current.enabled);
+            else if (key == L"swallow") current.swallow = ParseBool(value, current.swallow);
+            else if (key == L"repeat") current.repeat = ParseBool(value, current.repeat);
+            else if (key == L"focus_existing") current.focusExisting = ParseBool(value, current.focusExisting);
+            else if (key == L"reuse_across_desktops") current.reuseAcrossDesktops = ParseBool(value, current.reuseAcrossDesktops);
+            else if (key == L"type") current.type = ParseType(value, current.type);
+            else if (key == L"trigger") current.trigger = value;
+            else if (key == L"target") current.target = value;
+            else if (key == L"args") current.args = value;
+            else if (key == L"scope") current.scope = ParseScope(value, current.scope);
+            else if (key == L"app") current.app = value;
         } else {
             if (key == L"enabled") enabled = ParseBool(value, enabled);
             else if (key == L"run_at_startup") runAtStartup = ParseBool(value, runAtStartup);
