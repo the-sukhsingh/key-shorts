@@ -49,7 +49,7 @@ private:
 
     struct SpotifyPending {
         bool active = false;
-        DWORD started = 0;
+        ULONGLONG started = 0;
         int vk = 0;
         UINT mods = 0;
         int clicks = 0;
@@ -111,7 +111,7 @@ private:
     // Set when a swallowed Win+key rule fires, so the Win key-up can be
     // preceded by a no-op key and Windows does not treat it as a lone tap.
     bool winShield_ = false;
-    DWORD lctrlDownTick_ = 0;
+    ULONGLONG lctrlDownTick_ = 0;
     KeyCombo remapHold_[256];
     RepeatState repeats_[256];
     SpotifyPending spotifyPending_[256]{};

@@ -37,6 +37,7 @@ UINT ModBitFromWord(const std::wstring& word) {
 }
 
 void SendKeyWithMods(int vk, UINT extra, UINT held, UINT* sticky) {
+    if (!sticky) return;
     UINT stickyNow = *sticky;
     UINT pressExtra = extra & ~(held | stickyNow);
     UINT pressSticky = stickyNow & ~held;
@@ -196,48 +197,34 @@ bool IsCloakedWindow(HWND hwnd) {
 
 std::wstring ProcessImageName(DWORD pid);
 
-BOOL CALLBACK SpotifyPlayPauseProc(HWND hwnd, LPARAM) {
+// Sends one media APPCOMMAND to the first visible Spotify window. The
+// command travels in the EnumWindows LPARAM so play/pause, next, and
+// previous share a single callback instead of three near-identical ones.
+BOOL CALLBACK SpotifyCommandProc(HWND hwnd, LPARAM param) {
     if (!IsWindowVisible(hwnd)) return TRUE;
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (!pid) return TRUE;
     if (!EqualsI(ProcessImageName(pid), L"Spotify.exe")) return TRUE;
-    LRESULT r = SendMessageW(hwnd, WM_APPCOMMAND, 0, MAKELPARAM(0, APPCOMMAND_MEDIA_PLAY_PAUSE));
-    FILE* log = _wfopen(L"C:\\\\Users\\\\sukha\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\ks.log", L"a");
-    if (log) { fwprintf(log, L"Spotify toggle hwnd=%p pid=%lu rc=%lld\n", (void*)hwnd, (unsigned long)pid, (long long)r); fclose(log); }
+    const int command = static_cast<int>(param);
+    SendMessageW(hwnd, WM_APPCOMMAND, 0, MAKELPARAM(0, command));
     return FALSE;
+}
+
+void SendSpotifyCommand(int command) {
+    EnumWindows(&SpotifyCommandProc, static_cast<LPARAM>(command));
 }
 
 void ToggleSpotify() {
-    EnumWindows(&SpotifyPlayPauseProc, 0);
-}
-
-BOOL CALLBACK SpotifyNextProc(HWND hwnd, LPARAM) {
-    if (!IsWindowVisible(hwnd)) return TRUE;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (!pid) return TRUE;
-    if (!EqualsI(ProcessImageName(pid), L"Spotify.exe")) return TRUE;
-    SendMessageW(hwnd, WM_APPCOMMAND, 0, MAKELPARAM(0, APPCOMMAND_MEDIA_NEXTTRACK));
-    return FALSE;
+    SendSpotifyCommand(APPCOMMAND_MEDIA_PLAY_PAUSE);
 }
 
 void NextSpotifyTrack() {
-    EnumWindows(&SpotifyNextProc, 0);
-}
-
-BOOL CALLBACK SpotifyPrevProc(HWND hwnd, LPARAM) {
-    if (!IsWindowVisible(hwnd)) return TRUE;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (!pid) return TRUE;
-    if (!EqualsI(ProcessImageName(pid), L"Spotify.exe")) return TRUE;
-    SendMessageW(hwnd, WM_APPCOMMAND, 0, MAKELPARAM(0, APPCOMMAND_MEDIA_PREVIOUSTRACK));
-    return FALSE;
+    SendSpotifyCommand(APPCOMMAND_MEDIA_NEXTTRACK);
 }
 
 void PrevSpotifyTrack() {
-    EnumWindows(&SpotifyPrevProc, 0);
+    SendSpotifyCommand(APPCOMMAND_MEDIA_PREVIOUSTRACK);
 }
 
 bool IsOnCurrentDesktop(HWND hwnd) {
@@ -388,6 +375,10 @@ bool Engine::Start() {
         workerStop_.store(true);
         queueCv_.notify_all();
         if (worker_.joinable()) worker_.join();
+        if (readyEvent_) {
+            CloseHandle(readyEvent_);
+            readyEvent_ = nullptr;
+        }
         return false;
     }
 
@@ -589,6 +580,7 @@ const std::wstring& Engine::ForegroundApp() {
 }
 
 bool Engine::FindMatch(int vk, UINT mods, CompiledRule* out) {
+    if (!out) return false;
     AcquireSRWLockShared(&rulesLock_);
     bool result = false;
 
@@ -612,6 +604,7 @@ bool Engine::FindMatch(int vk, UINT mods, CompiledRule* out) {
 }
 
 bool Engine::HandleKey(int msg, const KBDLLHOOKSTRUCT* info) {
+    if (!info) return false;
     int vk = static_cast<int>(info->vkCode);
     if (vk < 0 || vk > 255) return false;
 
@@ -668,7 +661,7 @@ bool Engine::HandleKey(int msg, const KBDLLHOOKSTRUCT* info) {
     }
 
     bool wasDown = down_[vk];
-    if (isDown && vk == VK_LCONTROL) lctrlDownTick_ = GetTickCount();
+    if (isDown && vk == VK_LCONTROL) lctrlDownTick_ = GetTickCount64();
     down_[vk] = true;
 
     if (wasDown) {
@@ -684,7 +677,7 @@ bool Engine::HandleKey(int msg, const KBDLLHOOKSTRUCT* info) {
 
     UINT mods = CurrentMods();
     if (vk == VK_RMENU && lctrlDownTick_ != 0 &&
-        GetTickCount() - lctrlDownTick_ <= 100) {
+        GetTickCount64() - lctrlDownTick_ <= 100) {
         mods &= ~KS_CTRL;
     }
     if (IsModifierVk(vk)) mods &= ~ModsFromVk(vk);
@@ -711,7 +704,7 @@ bool Engine::HandleKey(int msg, const KBDLLHOOKSTRUCT* info) {
     }
 
     if (rule.type == RT_SPOTIFY) {
-        DWORD now = GetTickCount();
+        ULONGLONG now = GetTickCount64();
         // Gesture window: at least the system double-click time, so a
         // natural double/triple press counts as one gesture instead of
         // flushing as separate single toggles.
@@ -911,14 +904,23 @@ void Engine::RunMacro(const std::wstring& macro) {
             }
 
             if (EqualsI(word, L"WAIT") || EqualsI(word, L"SLEEP")) {
-                std::wstring digits;
+                // Accumulate with the 60 s cap applied as we go, so an
+                // over-long digit run cannot overflow _wtoi before clamping.
+                int ms = 0;
+                bool sawDigit = false;
+                bool capped = false;
                 for (wchar_t digit : rest) {
-                    if (iswdigit(digit)) digits += digit;
-                    else break;
+                    if (!iswdigit(digit)) break;
+                    sawDigit = true;
+                    if (!capped) {
+                        ms = ms * 10 + (digit - L'0');
+                        if (ms < 0 || ms > 60000) {
+                            ms = 60000;
+                            capped = true;
+                        }
+                    }
                 }
-                int ms = digits.empty() ? 100 : _wtoi(digits.c_str());
-                if (ms < 0) ms = 0;
-                if (ms > 60000) ms = 60000;
+                if (!sawDigit) ms = 100;
                 if (!WaitMs(ms)) return;
                 continue;
             }
@@ -971,7 +973,7 @@ void Engine::ThreadMain() {
 }
 
 LRESULT CALLBACK Engine::HookProc(int code, WPARAM wParam, LPARAM lParam) {
-    if (code == HC_ACTION) {
+    if (code == HC_ACTION && lParam != 0) {
         auto* info = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
         if (Instance().HandleKey(static_cast<int>(wParam), info)) return 1;
     }
