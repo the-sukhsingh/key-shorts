@@ -416,8 +416,8 @@ void ShowTrayMenu() {
 
     AppendMenuW(menu, MF_STRING, IDM_SHOW, L"Open KeyShorts");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0), IDM_ENABLED, L"Enabled");
-    AppendMenuW(menu, MF_STRING | (g_cfg.runAtStartup ? MF_CHECKED : 0), IDM_STARTUP,
+    AppendMenuW(menu, static_cast<UINT>(MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0)), IDM_ENABLED, L"Enabled");
+    AppendMenuW(menu, static_cast<UINT>(MF_STRING | (g_cfg.runAtStartup ? MF_CHECKED : 0)), IDM_STARTUP,
                 L"Start with Windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_CONFIGFOLDER, L"Open config folder");
@@ -601,7 +601,7 @@ void PaintList(HDC dc, int width, int height) {
     }
 
     RestoreDC(dc, saved);
-    DeleteObject(clip);
+    if (clip) DeleteObject(clip);
 
     theme::StrokeRound(dc, card, theme::S(12), theme::kHairline);
 }
@@ -733,12 +733,16 @@ LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (rc.right > 0 && rc.bottom > 0) {
             HDC memory = CreateCompatibleDC(dc);
             HBITMAP bitmap = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-            HGDIOBJ old = SelectObject(memory, bitmap);
-            PaintList(memory, rc.right, rc.bottom);
-            BitBlt(dc, 0, 0, rc.right, rc.bottom, memory, 0, 0, SRCCOPY);
-            SelectObject(memory, old);
-            DeleteObject(bitmap);
-            DeleteDC(memory);
+            if (memory && bitmap) {
+                HGDIOBJ old = SelectObject(memory, bitmap);
+                PaintList(memory, rc.right, rc.bottom);
+                BitBlt(dc, 0, 0, rc.right, rc.bottom, memory, 0, 0, SRCCOPY);
+                SelectObject(memory, old);
+            } else {
+                PaintList(dc, rc.right, rc.bottom);
+            }
+            if (bitmap) DeleteObject(bitmap);
+            if (memory) DeleteDC(memory);
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -919,6 +923,7 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+        if (!info) return 0;
         info->ptMinTrackSize.x = theme::S(780);
         info->ptMinTrackSize.y = theme::S(480);
         return 0;
@@ -1050,8 +1055,8 @@ int RunApp(HINSTANCE instance, int showCmd, bool startHidden) {
     g_instance = instance;
 
     HDC screen = GetDC(nullptr);
-    UINT dpi = static_cast<UINT>(GetDeviceCaps(screen, LOGPIXELSX));
-    ReleaseDC(nullptr, screen);
+    UINT dpi = screen ? static_cast<UINT>(GetDeviceCaps(screen, LOGPIXELSX)) : 0;
+    if (screen) ReleaseDC(nullptr, screen);
     if (dpi == 0) dpi = 96;
     theme::SetDpi(dpi);
 
