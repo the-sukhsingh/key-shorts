@@ -20,6 +20,7 @@ int CALLBACK FontEnumProc(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM lPa
 
 bool FontExists(const wchar_t* face) {
     HDC dc = GetDC(nullptr);
+    if (!dc) return false;
     LOGFONTW lf{};
     lf.lfCharSet = DEFAULT_CHARSET;
     wcsncpy_s(lf.lfFaceName, face, _TRUNCATE);
