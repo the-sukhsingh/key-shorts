@@ -20,6 +20,9 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
+#include <cwchar>
+#include <limits>
 #include <map>
 #include <cmath>
 #include <cstring>
@@ -554,7 +557,7 @@ void EndClipEdit(bool commit) {
 }
 
 LRESULT CALLBACK ClipKeyHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+    if (nCode == HC_ACTION && lParam != 0 && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
         auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
         DWORD vk = k->vkCode;
         if (vk == VK_RETURN) {
@@ -981,10 +984,12 @@ void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int
         path.AddLine(ox - flare, oy, ox + w + flare, oy);
         path.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w + flare),
                                        static_cast<Gdiplus::REAL>(oy)),
-                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w + flare * 0.25f),
+                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w) +
+                                           static_cast<Gdiplus::REAL>(flare) * 0.25f,
                                        static_cast<Gdiplus::REAL>(oy)),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w),
-                                       static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
+                                       static_cast<Gdiplus::REAL>(oy) +
+                                           static_cast<Gdiplus::REAL>(fy) * 0.45f),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w),
                                        static_cast<Gdiplus::REAL>(oy + fy)));
     } else {
@@ -1003,8 +1008,10 @@ void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int
         path.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
                                        static_cast<Gdiplus::REAL>(oy + fy)),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
-                                       static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
-                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare * 0.25f),
+                                       static_cast<Gdiplus::REAL>(oy) +
+                                           static_cast<Gdiplus::REAL>(fy) * 0.45f),
+                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox) -
+                                           static_cast<Gdiplus::REAL>(flare) * 0.25f,
                                        static_cast<Gdiplus::REAL>(oy)),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare),
                                        static_cast<Gdiplus::REAL>(oy)));
@@ -1371,22 +1378,6 @@ RECT PressShrink(const RECT& source, int myIndex) {
 
 COLORREF ScaleColor(COLORREF color, double factor);
 
-void AddRoundPath(Gdiplus::GraphicsPath& path, const RECT& r, int radius) {
-    int w = r.right - r.left;
-    int h = r.bottom - r.top;
-    if (w <= 0 || h <= 0) return;
-    int d = std::min(radius * 2, std::min(w, h));
-    if (d <= 0) {
-        path.AddRectangle(Gdiplus::Rect(r.left, r.top, w, h));
-        return;
-    }
-    path.AddArc(r.left, r.top, d, d, 180, 90);
-    path.AddArc(r.right - d, r.top, d, d, 270, 90);
-    path.AddArc(r.right - d, r.bottom - d, d, d, 0, 90);
-    path.AddArc(r.left, r.bottom - d, d, d, 90, 90);
-    path.CloseFigure();
-}
-
 void ComputeTintForArt() {
     MusicState& music = g_notch.music;
     music.hasTint = false;
@@ -1403,7 +1394,7 @@ void ComputeTintForArt() {
     for (UINT y = 0; y < height; y += static_cast<UINT>(stepY)) {
         for (UINT x = 0; x < width; x += static_cast<UINT>(stepX)) {
             Gdiplus::Color pixel;
-            if (music.art->GetPixel(x, y, &pixel) != Gdiplus::Ok) continue;
+            if (music.art->GetPixel(static_cast<INT>(x), static_cast<INT>(y), &pixel) != Gdiplus::Ok) continue;
             int r = pixel.GetR();
             int g = pixel.GetG();
             int b = pixel.GetB();
@@ -1518,79 +1509,8 @@ void DrawArt(HDC dc, const RECT& rect) {
 }
 
 // ---------------------------------------------------------------------------
-// Video-style design language: pure-black island, serif display type, mini
-// nav cluster + battery/gear chrome, scenic gradient cards, flat rows.
-Gdiplus::Color AlphaColor(COLORREF color, BYTE alpha) {
-    return Gdiplus::Color(alpha, static_cast<BYTE>(color & 0xFF),
-                          static_cast<BYTE>((color >> 8) & 0xFF),
-                          static_cast<BYTE>((color >> 16) & 0xFF));
-}
-
-
-
-HFONT SerifFont() { return g_notch.serif; }
-
-
-// Dot-matrix digits (3x5) for timers, like the reference focus card.
-void DrawDotMatrix(HDC dc, const std::wstring& text, int cx, int y, int pitch, COLORREF color) {
-    static const char* kDigits[10][5] = {
-        {"111", "101", "101", "101", "111"}, {"010", "110", "010", "010", "111"},
-        {"111", "001", "111", "100", "111"}, {"111", "001", "011", "001", "111"},
-        {"101", "101", "111", "001", "001"}, {"111", "100", "111", "001", "111"},
-        {"111", "100", "111", "101", "111"}, {"111", "001", "010", "010", "010"},
-        {"111", "101", "111", "101", "111"}, {"111", "101", "111", "001", "111"}};
-    int charW = pitch * 4;
-    int totalW = static_cast<int>(text.size()) * charW - pitch;
-    int x = cx - totalW / 2;
-    int r = std::max(1, static_cast<int>(pitch * 0.42f));
-    for (wchar_t ch : text) {
-        if (ch >= L'0' && ch <= L'9') {
-            const char* const* pat = kDigits[ch - L'0'];
-            for (int row = 0; row < 5; ++row) {
-                for (int col = 0; col < 3; ++col) {
-                    if (pat[row][col] != '1') continue;
-                    int dx = x + col * pitch;
-                    int dy = y + row * pitch;
-                    theme::FillEllipse(dc, RECT{dx - r, dy - r, dx + r, dy + r}, color);
-                }
-            }
-        } else if (ch == L':') {
-            theme::FillEllipse(dc, RECT{x - r, y + pitch - r, x + r, y + pitch + r}, color);
-            theme::FillEllipse(dc, RECT{x - r, y + pitch * 3 - r, x + r, y + pitch * 3 + r}, color);
-        }
-        x += charW;
-    }
-}
-
-// Scenic gradient card: vertical gradient, grip pill, optional grass strip.
-void ScenicCard(HDC dc, const RECT& r, COLORREF top, COLORREF bottom, bool grass) {
-    RoundedClipGuard guard(dc, r, S(16));
-    {
-        Gdiplus::Graphics& g = guard.g;
-        Gdiplus::LinearGradientBrush brush(Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(r.top)),
-                                           Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(r.bottom)),
-                                           ToGdiColor(top), ToGdiColor(bottom));
-        g.FillRectangle(&brush, Gdiplus::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
-        // soft distant band
-        Gdiplus::SolidBrush band(AlphaColor(RGB(255, 255, 255), 22));
-        g.FillEllipse(&band, r.left - S(40), r.top + S(38), (r.right - r.left) + S(120), S(34));
-    }
-    if (grass) {
-        int gy = r.bottom - S(8);
-        for (int x = r.left - S(4); x < r.right; x += S(5)) {
-            int hgt = S(6) + static_cast<int>((std::abs((x * 37) % 11)) % 8);
-            COLORREF gc = ((x / S(5)) % 2 == 0) ? RGB(0x5E, 0xC8, 0x3A) : RGB(0x8F, 0xDC, 0x4E);
-            theme::FillRound(dc, RECT{x, gy - hgt + S(6), x + S(6), r.bottom}, S(3), gc);
-        }
-    }
-    // grip pill (well inside the card, still under the guard's clip)
-    int gw = S(26);
-    RECT grip{(r.left + r.right) / 2 - gw / 2, r.top + S(5), (r.left + r.right) / 2 + gw / 2, r.top + S(10)};
-    theme::FillRound(dc, grip, S(3), RGB(0xE8, 0xEE, 0xF2));
-}
-
-
-
+// Design language: pure-black island, serif display type, mini nav cluster
+// + battery/gear chrome, flat rows.
 
 void PaintHome(HDC dc, int width, int height) {
     int pad = S(18);
@@ -1608,7 +1528,7 @@ void PaintHome(HDC dc, int width, int height) {
         DrawEqBars(dc, width - pad - EqWidth(), artY + artSize / 2, true);
     }
     DrawNotchLabel(dc, shown ? g_notch.music.title : L"No music playing",
-                   RECT{textX, artY + S(4), titleRight, artY + S(28)}, SerifFont(),
+                   RECT{textX, artY + S(4), titleRight, artY + S(28)}, g_notch.serif,
                    shown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = shown ? g_notch.music.artist : L"Play a song in Spotify or your browser";
     if (shown && !g_notch.music.app.empty() && !artist.empty()) artist += L" \xB7 " + g_notch.music.app;
@@ -1718,6 +1638,7 @@ void StartCustomTimerMs(ULONGLONG ms) {
 }
 
 void StartTimerMinutes(int minutes) {
+    if (minutes <= 0) return;
     StartCustomTimerMs(static_cast<ULONGLONG>(minutes) * 60ULL * 1000ULL);
 }
 
@@ -1738,6 +1659,11 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
 
     HDC memory = CreateCompatibleDC(dc);
     HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
+    if (!memory || !bitmap) {
+        if (bitmap) DeleteObject(bitmap);
+        if (memory) DeleteDC(memory);
+        return;
+    }
     HGDIOBJ old = SelectObject(memory, bitmap);
 
     {
@@ -1851,7 +1777,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     }
 
     RestoreDC(memory, saved);
-    DeleteObject(clip);
+    if (clip) DeleteObject(clip);
 
     BitBlt(dc, dstX, 0, rc.right, rc.bottom, memory, 0, 0, SRCCOPY);
     SelectObject(memory, old);
@@ -1891,7 +1817,12 @@ void PresentFrame(int w, int h) {
         bmi.bmiHeader.biCompression = BI_RGB;
         g_notch.dib = CreateDIBSection(g_notch.dibDC, &bmi, DIB_RGB_COLORS, &g_notch.dibBits,
                                        nullptr, 0);
-        if (!g_notch.dib) return;
+        if (!g_notch.dib) {
+            DeleteDC(g_notch.dibDC);
+            g_notch.dibDC = nullptr;
+            g_notch.dibBits = nullptr;
+            return;
+        }
         g_notch.dibOld = SelectObject(g_notch.dibDC, g_notch.dib);
         g_notch.dibW = bw;
         g_notch.dibH = bh;
@@ -2033,6 +1964,8 @@ winrt::fire_and_forget SendMediaCommandAsync(int command) {
             }
         }
     } catch (...) {
+        // The media session can vanish mid-await (app closed); the refresh
+        // below resynchronizes state, so there is nothing else to handle.
     }
     if (g_notch.hwnd) PostMessageW(g_notch.hwnd, kNotchRefresh, 0, 0);
 }
@@ -2043,6 +1976,7 @@ winrt::fire_and_forget SendSeekAsync(std::int64_t ticks) {
             co_await g_session.TryChangePlaybackPositionAsync(ticks);
         }
     } catch (...) {
+        // Same as above: a vanished session just means the seek did not land.
     }
     if (g_notch.hwnd) PostMessageW(g_notch.hwnd, kNotchRefresh, 0, 0);
 }
@@ -2096,6 +2030,7 @@ winrt::fire_and_forget RefreshMusicAsync() {
                         auto props = co_await candidate.TryGetMediaPropertiesAsync();
                         if (!props.Title().empty()) score += 1000;
                     } catch (...) {
+                        // Unreadable session: it simply earns no title bonus.
                     }
                 }
                 if (score > bestScore) {
@@ -2145,6 +2080,7 @@ winrt::fire_and_forget RefreshMusicAsync() {
                         }
                     }
                 } catch (...) {
+                    // Artwork fetch is best-effort; text metadata still applies.
                 }
             }
             g_session = session;
@@ -2737,9 +2673,11 @@ bool CopyTextToClipboard(const std::wstring& text) {
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
     bool ok = false;
     if (mem) {
-        memcpy(GlobalLock(mem), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
-        GlobalUnlock(mem);
-        ok = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+        if (void* locked = GlobalLock(mem)) {
+            memcpy(locked, text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(mem);
+            ok = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+        }
         if (!ok) GlobalFree(mem);
     }
     CloseClipboard();
@@ -2773,6 +2711,10 @@ bool CopyFilesToClipboard(const std::vector<std::wstring>& paths) {
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, total);
     if (!mem) return false;
     DROPFILES* drop = static_cast<DROPFILES*>(GlobalLock(mem));
+    if (!drop) {
+        GlobalFree(mem);
+        return false;
+    }
     drop->pFiles = sizeof(DROPFILES);
     drop->pt.x = 0;
     drop->pt.y = 0;
@@ -2798,6 +2740,7 @@ bool CopyFilesToClipboard(const std::vector<std::wstring>& paths) {
 
 // Finds an "H:MM" token; returns its span.
 bool FindClockToken(const std::wstring& text, size_t* posOut, int* hourOut, int* minOut, size_t* lenOut) {
+    if (!posOut || !hourOut || !minOut || !lenOut) return false;
     for (size_t i = 0; i + 2 < text.size(); ++i) {
         if (!iswdigit(text[i])) continue;
         size_t j = i;
@@ -2805,8 +2748,14 @@ bool FindClockToken(const std::wstring& text, size_t* posOut, int* hourOut, int*
         if (j >= text.size() || text[j] != L':') continue;
         size_t k = j + 1;
         if (k + 1 >= text.size() || !iswdigit(text[k]) || !iswdigit(text[k + 1])) continue;
-        int h = _wtoi(text.substr(i, j - i).c_str());
-        int m = _wtoi(text.substr(k, 2).c_str());
+        // Capped accumulation: a long digit run must not overflow before
+        // the range check below rejects it.
+        int h = 0;
+        for (size_t d = i; d < j; ++d) {
+            h = h * 10 + (text[d] - L'0');
+            if (h > 23) break;
+        }
+        int m = (text[k] - L'0') * 10 + (text[k + 1] - L'0');
         if (h > 23 || m > 59) continue;
         *posOut = i;
         *hourOut = h;
@@ -2842,13 +2791,19 @@ void HandleInputDone(int kind, const std::wstring& rawText) {
         if (FindClockToken(text, &pos, &h, &m, &len)) {
             StartCustomTimerMs((static_cast<ULONGLONG>(h) * 60 + m) * 60000ULL);
         } else {
-            ULONGLONG value = 0;
             ULONGLONG mult = 60000ULL;
             std::wstring lower = Lower(text);
             if (lower.find(L'h') != std::wstring::npos) mult = 3600000ULL;
             else if (lower.find(L's') != std::wstring::npos) mult = 1000ULL;
-            value = _wtoi(text.c_str());
-            if (value > 0) StartCustomTimerMs(value * mult);
+            errno = 0;
+            wchar_t* end = nullptr;
+            const long parsed = wcstol(text.c_str(), &end, 10);
+            if (errno != ERANGE && end != text.c_str() && parsed > 0) {
+                const ULONGLONG value = static_cast<ULONGLONG>(parsed);
+                if (value <= std::numeric_limits<ULONGLONG>::max() / mult) {
+                    StartCustomTimerMs(value * mult);
+                }
+            }
         }
         break;
     }
