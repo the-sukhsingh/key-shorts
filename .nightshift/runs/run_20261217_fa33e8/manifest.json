@@ -1,0 +1,34 @@
+{
+  "runId": "run_20261217_fa33e8",
+  "prompt": "Scan src/ for SonarQube bugs and code smells, clean up stray build artifacts, and open a GitHub PR",
+  "triggerType": "adhoc",
+  "branch": "nightshift/run_20261217_fa33e8",
+  "status": "completed",
+  "prMode": "ready",
+  "maxRetries": 3,
+  "channels": [
+    "github"
+  ],
+  "startedAt": "2026-12-17T15:23:45.216Z",
+  "dag": {
+    "nodes": [
+      {
+        "id": "n1",
+        "template": "sonarqube-remediate",
+        "label": "Tech-Debt & SonarQube Auto-Remediation",
+        "dependsOn": [],
+        "params": {}
+      },
+      {
+        "id": "n2",
+        "template": "morning-report",
+        "label": "Compile Morning Report & Dispatch Notifications",
+        "dependsOn": [
+          "n1"
+        ],
+        "params": {}
+      }
+    ]
+  },
+  "finishedAt": "2026-12-17T15:23:45.841Z"
+}
