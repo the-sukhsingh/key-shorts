@@ -13,3 +13,5 @@ out/
 *.tmp
 .agents/
 .nightshift/
+build-log.txt
+/build-verify/
