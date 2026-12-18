@@ -14,11 +14,12 @@ Fonts g_fonts;
 bool g_fontsReady = false;
 
 int CALLBACK FontEnumProc(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM lParam) {
-    *reinterpret_cast<bool*>(lParam) = true;
+    if (lParam) *reinterpret_cast<bool*>(lParam) = true;
     return 0;
 }
 
 bool FontExists(const wchar_t* face) {
+    if (!face) return false;
     HDC dc = GetDC(nullptr);
     if (!dc) return false;
     LOGFONTW lf{};
@@ -31,6 +32,7 @@ bool FontExists(const wchar_t* face) {
 }
 
 HFONT MakeFont(const wchar_t* face, int points, int weight) {
+    if (!face) return nullptr;
     LOGFONTW lf{};
     lf.lfHeight = -MulDiv(points, static_cast<int>(g_dpi), 72);
     lf.lfWeight = weight;
@@ -190,6 +192,7 @@ SIZE MeasureText(HDC dc, const std::wstring& text, HFONT font) {
 }
 
 void DrawGlyph(HDC dc, const RECT& r, const wchar_t* glyph, HFONT font, COLORREF color) {
+    if (!glyph) return;
     DrawLabel(dc, glyph, r, font, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 

@@ -93,6 +93,7 @@ bool IsExplorerWindow(HWND hwnd) {
 }
 
 BOOL CALLBACK FindExplorerProc(HWND hwnd, LPARAM param) {
+    if (!param) return TRUE;
     if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
     if (IsExplorerWindow(hwnd)) {
         *reinterpret_cast<HWND*>(param) = hwnd;
@@ -275,6 +276,7 @@ struct AppWindowSearch {
 
 BOOL CALLBACK CollectAppWindowsProc(HWND hwnd, LPARAM param) {
     auto* search = reinterpret_cast<AppWindowSearch*>(param);
+    if (!search || !search->exe) return TRUE;
     int z = search->z++;
     if (!IsWindowVisible(hwnd) || GetWindowTextLengthW(hwnd) == 0) return TRUE;
     if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
@@ -520,6 +522,7 @@ void Engine::EnqueueJob(const Job& job) {
 }
 
 void Engine::StartRepeat(int vk, const CompiledRule& rule) {
+    if (vk < 0 || vk >= static_cast<int>(sizeof(repeats_) / sizeof(repeats_[0]))) return;
     RepeatState& state = repeats_[vk];
     state.active = true;
     state.job.type = rule.type;
@@ -536,6 +539,7 @@ void Engine::StartRepeat(int vk, const CompiledRule& rule) {
 }
 
 void Engine::StopRepeat(int vk) {
+    if (vk < 0 || vk >= static_cast<int>(sizeof(repeats_) / sizeof(repeats_[0]))) return;
     if (!repeats_[vk].active) return;
     if (repeats_[vk].timerId) KillTimer(nullptr, repeats_[vk].timerId);
     repeats_[vk].timerId = 0;
@@ -948,7 +952,7 @@ void Engine::RunMacro(const std::wstring& macro) {
 
 DWORD WINAPI Engine::ThreadProc(LPVOID param) {
     auto* self = static_cast<Engine*>(param);
-    self->ThreadMain();
+    if (self) self->ThreadMain();
     return 0;
 }
 
