@@ -15,7 +15,7 @@ HHOOK g_captureHook = nullptr;
 bool g_captureActive = false;
 int g_captureMode = 0;
 UINT g_captureMods = 0;
-DWORD g_captureLCtrlTick = 0;
+ULONGLONG g_captureLCtrlTick = 0;
 HWND g_captureDialog = nullptr;
 wchar_t g_captureText[128] = {};
 
@@ -194,15 +194,16 @@ LRESULT CALLBACK CaptureProc(int code, WPARAM wParam, LPARAM lParam) {
     }
 
     auto* info = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
+    if (!info) return CallNextHookEx(nullptr, code, wParam, lParam);
     int vk = static_cast<int>(info->vkCode);
     bool isDown = wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN;
     UINT mod = ModsFromVk(vk);
 
     if (isDown) {
         if (mod != 0) {
-            if (vk == VK_LCONTROL) g_captureLCtrlTick = GetTickCount();
+            if (vk == VK_LCONTROL) g_captureLCtrlTick = GetTickCount64();
             if (vk == VK_RMENU && g_captureLCtrlTick != 0 &&
-                GetTickCount() - g_captureLCtrlTick <= 100) {
+                GetTickCount64() - g_captureLCtrlTick <= 100) {
                 g_captureMods &= ~KS_CTRL;
             }
             g_captureMods |= mod;
@@ -465,8 +466,8 @@ INT_PTR CALLBACK RuleDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM
         theme::ApplyDarkChrome(dialog);
 
         RECT windowRect{0, 0, S(560), S(500)};
-        AdjustWindowRectEx(&windowRect, GetWindowLongW(dialog, GWL_STYLE), FALSE,
-                           GetWindowLongW(dialog, GWL_EXSTYLE));
+        AdjustWindowRectEx(&windowRect, static_cast<DWORD>(GetWindowLongW(dialog, GWL_STYLE)), FALSE,
+                           static_cast<DWORD>(GetWindowLongW(dialog, GWL_EXSTYLE)));
         int width = windowRect.right - windowRect.left;
         int height = windowRect.bottom - windowRect.top;
         RECT parentRect{};
@@ -588,12 +589,8 @@ INT_PTR CALLBACK RuleDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM
             UpdateTypeFields(dialog);
             return TRUE;
         }
-        if (notification == EN_SETFOCUS || notification == EN_KILLFOCUS) {
-            HWND edit = reinterpret_cast<HWND>(lParam);
-            InvalidateWell(dialog, WellFor(edit));
-            return TRUE;
-        }
-        if (notification == EN_CHANGE) {
+        if (notification == EN_SETFOCUS || notification == EN_KILLFOCUS ||
+            notification == EN_CHANGE) {
             HWND edit = reinterpret_cast<HWND>(lParam);
             InvalidateWell(dialog, WellFor(edit));
             return TRUE;

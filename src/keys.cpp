@@ -1,6 +1,7 @@
 #include "keys.h"
 #include "util.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 
@@ -122,6 +123,7 @@ const NamedKey kAliases[] = {
 };
 
 bool ModifierToken(const std::wstring& token, UINT* bit, int* vk) {
+    if (!bit || !vk) return false;
     std::wstring t = Lower(Trim(token));
     if (t == L"ctrl" || t == L"control") { *bit = KS_CTRL; *vk = VK_LCONTROL; return true; }
     if (t == L"lctrl" || t == L"lcontrol") { *bit = KS_CTRL; *vk = VK_LCONTROL; return true; }
@@ -174,13 +176,15 @@ int VkFromName(const std::wstring& name) {
     std::wstring lower = Lower(t);
     if (lower.size() > 3 && lower.compare(0, 3, L"vk_") == 0) {
         wchar_t* end = nullptr;
+        errno = 0;
         long value = wcstol(lower.c_str() + 3, &end, 16);
-        if (end && *end == L'\0' && value > 0 && value < 256) return static_cast<int>(value);
+        if (errno != ERANGE && end && *end == L'\0' && value > 0 && value < 256) return static_cast<int>(value);
     }
     if (lower.size() >= 2 && lower.size() <= 3 && lower[0] == L'f') {
         wchar_t* end = nullptr;
+        errno = 0;
         long number = wcstol(lower.c_str() + 1, &end, 10);
-        if (end && *end == L'\0' && number >= 1 && number <= 24) {
+        if (errno != ERANGE && end && *end == L'\0' && number >= 1 && number <= 24) {
             return VK_F1 + static_cast<int>(number) - 1;
         }
     }
@@ -316,6 +320,7 @@ int ModifierVkForBit(UINT bit) {
 }
 
 void InjectVk(int vk, bool down, ULONG_PTR sig) {
+    if (vk <= 0) return;
     INPUT input{};
     input.type = INPUT_KEYBOARD;
     input.ki.dwExtraInfo = sig;
@@ -326,10 +331,10 @@ void InjectVk(int vk, bool down, ULONG_PTR sig) {
 
     if (base != 0) {
         input.ki.wScan = base;
-        input.ki.dwFlags = KEYEVENTF_SCANCODE | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
+        input.ki.dwFlags = static_cast<DWORD>(KEYEVENTF_SCANCODE | (extended ? KEYEVENTF_EXTENDEDKEY : 0));
     } else {
         input.ki.wVk = static_cast<WORD>(vk);
-        input.ki.dwFlags = extended ? KEYEVENTF_EXTENDEDKEY : 0;
+        input.ki.dwFlags = static_cast<DWORD>(extended ? KEYEVENTF_EXTENDEDKEY : 0);
     }
     if (!down) input.ki.dwFlags |= KEYEVENTF_KEYUP;
     SendInput(1, &input, sizeof(input));
@@ -340,7 +345,7 @@ void InjectUnicode(wchar_t ch, ULONG_PTR sig) {
     for (int i = 0; i < 2; ++i) {
         inputs[i].type = INPUT_KEYBOARD;
         inputs[i].ki.wScan = ch;
-        inputs[i].ki.dwFlags = KEYEVENTF_UNICODE | (i == 1 ? KEYEVENTF_KEYUP : 0);
+        inputs[i].ki.dwFlags = static_cast<DWORD>(KEYEVENTF_UNICODE | (i == 1 ? KEYEVENTF_KEYUP : 0));
         inputs[i].ki.dwExtraInfo = sig;
     }
     SendInput(2, inputs, sizeof(INPUT));

@@ -10,4 +10,8 @@ out/
 *.lib
 *.log
 *.exe
+*.tmp
 .agents/
+.nightshift/
+build-log.txt
+/build-verify/

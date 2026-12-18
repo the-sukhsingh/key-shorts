@@ -1,24 +1,28 @@
 #include "util.h"
 
 #include <shlobj.h>
+#include <climits>
 #include <cwctype>
 #include <cstdio>
 
 std::wstring Utf8ToWide(const std::string& text) {
-    if (text.empty()) return {};
+    if (text.empty() || text.size() > static_cast<size_t>(INT_MAX)) return {};
     int len = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
     if (len <= 0) return {};
     std::wstring out(static_cast<size_t>(len), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), len);
+    const int written = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), len);
+    if (written != len) return {};
     return out;
 }
 
 std::string WideToUtf8(const std::wstring& text) {
-    if (text.empty()) return {};
+    if (text.empty() || text.size() > static_cast<size_t>(INT_MAX)) return {};
     int len = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
     if (len <= 0) return {};
     std::string out(static_cast<size_t>(len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), len, nullptr, nullptr);
+    const int written =
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), len, nullptr, nullptr);
+    if (written != len) return {};
     return out;
 }
 
@@ -36,7 +40,7 @@ std::wstring Lower(std::wstring text) {
 }
 
 bool EqualsI(const std::wstring& a, const std::wstring& b) {
-    if (a.size() != b.size()) return false;
+    if (a.size() != b.size() || a.size() > static_cast<size_t>(INT_MAX)) return false;
     return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 
@@ -59,6 +63,9 @@ std::wstring ConfigPath() {
 
 std::wstring ExePath() {
     std::wstring out(MAX_PATH, L'\0');
+    // A real module path is far below this; cap the growth so a buffer that
+    // never fits cannot double forever.
+    constexpr size_t kMaxPathChars = 32 * 1024;
     for (;;) {
         DWORD n = GetModuleFileNameW(nullptr, out.data(), static_cast<DWORD>(out.size()));
         if (n == 0) return {};
@@ -66,6 +73,7 @@ std::wstring ExePath() {
             out.resize(n);
             return out;
         }
+        if (out.size() >= kMaxPathChars) return {};
         out.resize(out.size() * 2);
     }
 }
@@ -154,12 +162,18 @@ bool ReadTextFile(const std::wstring& path, std::wstring* out) {
     }
     std::vector<char> data(static_cast<size_t>(size.QuadPart));
     size_t total = 0;
+    bool readOk = true;
     while (total < data.size()) {
         DWORD chunk = 0;
-        if (!ReadFile(file, data.data() + total, static_cast<DWORD>(data.size() - total), &chunk, nullptr) || chunk == 0) break;
+        if (!ReadFile(file, data.data() + total, static_cast<DWORD>(data.size() - total), &chunk, nullptr)) {
+            readOk = false;
+            break;
+        }
+        if (chunk == 0) break; // EOF before the advertised size: keep what was read.
         total += chunk;
     }
     CloseHandle(file);
+    if (!readOk) return false;
     data.resize(total);
 
     if (data.size() >= 2 && static_cast<unsigned char>(data[0]) == 0xFF && static_cast<unsigned char>(data[1]) == 0xFE) {
@@ -192,7 +206,7 @@ bool WriteTextFileAtomic(const std::wstring& path, const std::wstring& text) {
         if (!WriteFile(file, utf8.data() + total, want, &chunk, nullptr) || chunk == 0) { ok = false; break; }
         total += chunk;
     }
-    FlushFileBuffers(file);
+    if (ok && !FlushFileBuffers(file)) ok = false;
     CloseHandle(file);
 
     if (!ok) {

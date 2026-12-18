@@ -20,6 +20,9 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
+#include <cwchar>
+#include <limits>
 #include <map>
 #include <cmath>
 #include <cstring>
@@ -278,6 +281,17 @@ struct Notch {
     RECT progressRect{};
     bool scrubbing = false;
     double scrubFrac = 0.0;
+
+    // Trackpad edge slides (see OnAnimTick): vertical travel accumulated
+    // while the cursor is pinned to a monitor side edge. Right edge drives
+    // volume keys, left edge skips tracks. Opt out with edgeslide=0 in
+    // notch_data.txt.
+    bool edgeSlide = true;
+    int edgeSide = 0; // -1 left strip, 0 none, 1 right strip
+    int edgeAccum = 0; // accumulated vertical travel (px) in current strip
+    ULONGLONG edgeLastTick = 0;
+    double edgeVel = 0; // EMA cursor velocity in strip (px/s, signed)
+    ULONGLONG edgeCoolUntil = 0; // track-skip re-arm deadline
 };
 
 Notch g_notch;
@@ -308,7 +322,7 @@ std::wstring NotchDataPath() {
 }
 
 void SaveNotchData() {
-    std::wstring out;
+    std::wstring out = L"edgeslide=" + std::wstring(g_notch.edgeSlide ? L"1" : L"0") + L"\n";
     for (auto& a : g_notch.alarms) {
         out += L"alarm=" + std::to_wstring(a.hour) + L":" + std::to_wstring(a.minute) +
                L":" + (a.enabled ? L"1" : L"0") + L"\n";
@@ -325,7 +339,9 @@ void LoadNotchData() {
     std::wstring text;
     if (!ReadTextFile(NotchDataPath(), &text)) return;
     for (auto& line : SplitLines(text)) {
-        if (line.rfind(L"alarm=", 0) == 0) {
+        if (line.rfind(L"edgeslide=", 0) == 0) {
+            g_notch.edgeSlide = line.size() > 10 && line[10] == L'1';
+        } else if (line.rfind(L"alarm=", 0) == 0) {
             AlarmItem a;
             int h = 7, m = 0, en = 1;
             if (swscanf_s(line.c_str() + 6, L"%d:%d:%d", &h, &m, &en) >= 2) {
@@ -386,6 +402,7 @@ LRESULT CALLBACK InputEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lP
         }
     }
     WNDPROC old = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!old) return DefWindowProcW(hwnd, message, wParam, lParam);
     return CallWindowProcW(old, hwnd, message, wParam, lParam);
 }
 
@@ -444,7 +461,7 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 
 void ShowNotchInput(int kind, const wchar_t* hint, const wchar_t* initial) {
     g_inputKind = kind;
-    g_inputHint = hint;
+    g_inputHint = hint ? hint : L"";
     HINSTANCE inst = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(g_notch.hwnd, GWLP_HINSTANCE));
     static bool registered = false;
     if (!registered) {
@@ -541,8 +558,9 @@ void EndClipEdit(bool commit) {
 }
 
 LRESULT CALLBACK ClipKeyHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+    if (nCode == HC_ACTION && lParam != 0 && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
         auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
+        if (!k) return CallNextHookEx(g_clipKeyHook, nCode, wParam, lParam);
         DWORD vk = k->vkCode;
         if (vk == VK_RETURN) {
             EndClipEdit(true);
@@ -968,10 +986,12 @@ void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int
         path.AddLine(ox - flare, oy, ox + w + flare, oy);
         path.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w + flare),
                                        static_cast<Gdiplus::REAL>(oy)),
-                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w + flare * 0.25f),
+                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w) +
+                                           static_cast<Gdiplus::REAL>(flare) * 0.25f,
                                        static_cast<Gdiplus::REAL>(oy)),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w),
-                                       static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
+                                       static_cast<Gdiplus::REAL>(oy) +
+                                           static_cast<Gdiplus::REAL>(fy) * 0.45f),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox + w),
                                        static_cast<Gdiplus::REAL>(oy + fy)));
     } else {
@@ -990,8 +1010,10 @@ void AddNotchPath(Gdiplus::GraphicsPath& path, int ox, int oy, int w, int h, int
         path.AddBezier(Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
                                        static_cast<Gdiplus::REAL>(oy + fy)),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox),
-                                       static_cast<Gdiplus::REAL>(oy + fy * 0.45f)),
-                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare * 0.25f),
+                                       static_cast<Gdiplus::REAL>(oy) +
+                                           static_cast<Gdiplus::REAL>(fy) * 0.45f),
+                       Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox) -
+                                           static_cast<Gdiplus::REAL>(flare) * 0.25f,
                                        static_cast<Gdiplus::REAL>(oy)),
                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(ox - flare),
                                        static_cast<Gdiplus::REAL>(oy)));
@@ -1122,8 +1144,8 @@ void DrawTransportGlyph(HDC dc, const RECT& rect, int kind, COLORREF color) {
         g.FillPolygon(&brush, pts, 3);
         return;
     }
-    int left = kind == 0 ? cx - S(8) : cx - S(8);
-    int right = kind == 0 ? cx + S(8) : cx + S(8);
+    int left = cx - S(8);
+    int right = cx + S(8);
     if (kind == 0) {
         g.FillRectangle(&brush, left, cy - halfH, barW, halfH * 2);
         Gdiplus::Point pts[3] = {Gdiplus::Point(right, cy - halfH), Gdiplus::Point(right, cy + halfH),
@@ -1358,22 +1380,6 @@ RECT PressShrink(const RECT& source, int myIndex) {
 
 COLORREF ScaleColor(COLORREF color, double factor);
 
-void AddRoundPath(Gdiplus::GraphicsPath& path, const RECT& r, int radius) {
-    int w = r.right - r.left;
-    int h = r.bottom - r.top;
-    if (w <= 0 || h <= 0) return;
-    int d = std::min(radius * 2, std::min(w, h));
-    if (d <= 0) {
-        path.AddRectangle(Gdiplus::Rect(r.left, r.top, w, h));
-        return;
-    }
-    path.AddArc(r.left, r.top, d, d, 180, 90);
-    path.AddArc(r.right - d, r.top, d, d, 270, 90);
-    path.AddArc(r.right - d, r.bottom - d, d, d, 0, 90);
-    path.AddArc(r.left, r.bottom - d, d, d, 90, 90);
-    path.CloseFigure();
-}
-
 void ComputeTintForArt() {
     MusicState& music = g_notch.music;
     music.hasTint = false;
@@ -1390,7 +1396,7 @@ void ComputeTintForArt() {
     for (UINT y = 0; y < height; y += static_cast<UINT>(stepY)) {
         for (UINT x = 0; x < width; x += static_cast<UINT>(stepX)) {
             Gdiplus::Color pixel;
-            if (music.art->GetPixel(x, y, &pixel) != Gdiplus::Ok) continue;
+            if (music.art->GetPixel(static_cast<INT>(x), static_cast<INT>(y), &pixel) != Gdiplus::Ok) continue;
             int r = pixel.GetR();
             int g = pixel.GetG();
             int b = pixel.GetB();
@@ -1435,7 +1441,7 @@ void ComputeTintForArt() {
 COLORREF ScaleColor(COLORREF color, double factor) {
     auto channel = [&](COLORREF value) {
         int scaled = static_cast<int>(value * factor);
-        return static_cast<BYTE>(scaled > 255 ? 255 : scaled);
+        return static_cast<BYTE>(std::clamp(scaled, 0, 255));
     };
     return RGB(channel(GetRValue(color)), channel(GetGValue(color)), channel(GetBValue(color)));
 }
@@ -1505,79 +1511,8 @@ void DrawArt(HDC dc, const RECT& rect) {
 }
 
 // ---------------------------------------------------------------------------
-// Video-style design language: pure-black island, serif display type, mini
-// nav cluster + battery/gear chrome, scenic gradient cards, flat rows.
-Gdiplus::Color AlphaColor(COLORREF color, BYTE alpha) {
-    return Gdiplus::Color(alpha, static_cast<BYTE>(color & 0xFF),
-                          static_cast<BYTE>((color >> 8) & 0xFF),
-                          static_cast<BYTE>((color >> 16) & 0xFF));
-}
-
-
-
-HFONT SerifFont() { return g_notch.serif; }
-
-
-// Dot-matrix digits (3x5) for timers, like the reference focus card.
-void DrawDotMatrix(HDC dc, const std::wstring& text, int cx, int y, int pitch, COLORREF color) {
-    static const char* kDigits[10][5] = {
-        {"111", "101", "101", "101", "111"}, {"010", "110", "010", "010", "111"},
-        {"111", "001", "111", "100", "111"}, {"111", "001", "011", "001", "111"},
-        {"101", "101", "111", "001", "001"}, {"111", "100", "111", "001", "111"},
-        {"111", "100", "111", "101", "111"}, {"111", "001", "010", "010", "010"},
-        {"111", "101", "111", "101", "111"}, {"111", "101", "111", "001", "111"}};
-    int charW = pitch * 4;
-    int totalW = static_cast<int>(text.size()) * charW - pitch;
-    int x = cx - totalW / 2;
-    int r = std::max(1, static_cast<int>(pitch * 0.42f));
-    for (wchar_t ch : text) {
-        if (ch >= L'0' && ch <= L'9') {
-            const char* const* pat = kDigits[ch - L'0'];
-            for (int row = 0; row < 5; ++row) {
-                for (int col = 0; col < 3; ++col) {
-                    if (pat[row][col] != '1') continue;
-                    int dx = x + col * pitch;
-                    int dy = y + row * pitch;
-                    theme::FillEllipse(dc, RECT{dx - r, dy - r, dx + r, dy + r}, color);
-                }
-            }
-        } else if (ch == L':') {
-            theme::FillEllipse(dc, RECT{x - r, y + pitch - r, x + r, y + pitch + r}, color);
-            theme::FillEllipse(dc, RECT{x - r, y + pitch * 3 - r, x + r, y + pitch * 3 + r}, color);
-        }
-        x += charW;
-    }
-}
-
-// Scenic gradient card: vertical gradient, grip pill, optional grass strip.
-void ScenicCard(HDC dc, const RECT& r, COLORREF top, COLORREF bottom, bool grass) {
-    RoundedClipGuard guard(dc, r, S(16));
-    {
-        Gdiplus::Graphics& g = guard.g;
-        Gdiplus::LinearGradientBrush brush(Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(r.top)),
-                                           Gdiplus::PointF(0.0f, static_cast<Gdiplus::REAL>(r.bottom)),
-                                           ToGdiColor(top), ToGdiColor(bottom));
-        g.FillRectangle(&brush, Gdiplus::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
-        // soft distant band
-        Gdiplus::SolidBrush band(AlphaColor(RGB(255, 255, 255), 22));
-        g.FillEllipse(&band, r.left - S(40), r.top + S(38), (r.right - r.left) + S(120), S(34));
-    }
-    if (grass) {
-        int gy = r.bottom - S(8);
-        for (int x = r.left - S(4); x < r.right; x += S(5)) {
-            int hgt = S(6) + static_cast<int>((std::abs((x * 37) % 11)) % 8);
-            COLORREF gc = ((x / S(5)) % 2 == 0) ? RGB(0x5E, 0xC8, 0x3A) : RGB(0x8F, 0xDC, 0x4E);
-            theme::FillRound(dc, RECT{x, gy - hgt + S(6), x + S(6), r.bottom}, S(3), gc);
-        }
-    }
-    // grip pill (well inside the card, still under the guard's clip)
-    int gw = S(26);
-    RECT grip{(r.left + r.right) / 2 - gw / 2, r.top + S(5), (r.left + r.right) / 2 + gw / 2, r.top + S(10)};
-    theme::FillRound(dc, grip, S(3), RGB(0xE8, 0xEE, 0xF2));
-}
-
-
-
+// Design language: pure-black island, serif display type, mini nav cluster
+// + battery/gear chrome, flat rows.
 
 void PaintHome(HDC dc, int width, int height) {
     int pad = S(18);
@@ -1595,7 +1530,7 @@ void PaintHome(HDC dc, int width, int height) {
         DrawEqBars(dc, width - pad - EqWidth(), artY + artSize / 2, true);
     }
     DrawNotchLabel(dc, shown ? g_notch.music.title : L"No music playing",
-                   RECT{textX, artY + S(4), titleRight, artY + S(28)}, SerifFont(),
+                   RECT{textX, artY + S(4), titleRight, artY + S(28)}, g_notch.serif,
                    shown ? g_notch.cText : g_notch.cSecondary, 0);
     std::wstring artist = shown ? g_notch.music.artist : L"Play a song in Spotify or your browser";
     if (shown && !g_notch.music.app.empty() && !artist.empty()) artist += L" \xB7 " + g_notch.music.app;
@@ -1705,6 +1640,7 @@ void StartCustomTimerMs(ULONGLONG ms) {
 }
 
 void StartTimerMinutes(int minutes) {
+    if (minutes <= 0) return;
     StartCustomTimerMs(static_cast<ULONGLONG>(minutes) * 60ULL * 1000ULL);
 }
 
@@ -1725,6 +1661,11 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
 
     HDC memory = CreateCompatibleDC(dc);
     HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
+    if (!memory || !bitmap) {
+        if (bitmap) DeleteObject(bitmap);
+        if (memory) DeleteDC(memory);
+        return;
+    }
     HGDIOBJ old = SelectObject(memory, bitmap);
 
     {
@@ -1838,7 +1779,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     }
 
     RestoreDC(memory, saved);
-    DeleteObject(clip);
+    if (clip) DeleteObject(clip);
 
     BitBlt(dc, dstX, 0, rc.right, rc.bottom, memory, 0, 0, SRCCOPY);
     SelectObject(memory, old);
@@ -1878,7 +1819,12 @@ void PresentFrame(int w, int h) {
         bmi.bmiHeader.biCompression = BI_RGB;
         g_notch.dib = CreateDIBSection(g_notch.dibDC, &bmi, DIB_RGB_COLORS, &g_notch.dibBits,
                                        nullptr, 0);
-        if (!g_notch.dib) return;
+        if (!g_notch.dib) {
+            DeleteDC(g_notch.dibDC);
+            g_notch.dibDC = nullptr;
+            g_notch.dibBits = nullptr;
+            return;
+        }
         g_notch.dibOld = SelectObject(g_notch.dibDC, g_notch.dib);
         g_notch.dibW = bw;
         g_notch.dibH = bh;
@@ -2020,6 +1966,8 @@ winrt::fire_and_forget SendMediaCommandAsync(int command) {
             }
         }
     } catch (...) {
+        // The media session can vanish mid-await (app closed); the refresh
+        // below resynchronizes state, so there is nothing else to handle.
     }
     if (g_notch.hwnd) PostMessageW(g_notch.hwnd, kNotchRefresh, 0, 0);
 }
@@ -2030,6 +1978,7 @@ winrt::fire_and_forget SendSeekAsync(std::int64_t ticks) {
             co_await g_session.TryChangePlaybackPositionAsync(ticks);
         }
     } catch (...) {
+        // Same as above: a vanished session just means the seek did not land.
     }
     if (g_notch.hwnd) PostMessageW(g_notch.hwnd, kNotchRefresh, 0, 0);
 }
@@ -2083,6 +2032,7 @@ winrt::fire_and_forget RefreshMusicAsync() {
                         auto props = co_await candidate.TryGetMediaPropertiesAsync();
                         if (!props.Title().empty()) score += 1000;
                     } catch (...) {
+                        // Unreadable session: it simply earns no title bonus.
                     }
                 }
                 if (score > bestScore) {
@@ -2132,6 +2082,7 @@ winrt::fire_and_forget RefreshMusicAsync() {
                         }
                     }
                 } catch (...) {
+                    // Artwork fetch is best-effort; text metadata still applies.
                 }
             }
             g_session = session;
@@ -2323,6 +2274,19 @@ void SendMediaCommand(int command) {
 #endif
 }
 
+// Real volume keys (not WASAPI): Windows raises its volume flyout and
+// handles the endpoint step itself. Send by virtual key only — with a
+// scan code set, Windows translates the (easy-to-get-wrong) E0 scan code
+// instead, and volume-up silently does nothing.
+void SendVolumeKey(bool up) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = up ? VK_VOLUME_UP : VK_VOLUME_DOWN;
+    SendInput(1, &input, sizeof(input));
+    input.ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(1, &input, sizeof(input));
+}
+
 void SendSeek(std::int64_t ticks) {
 #if defined(_MSC_VER)
     SendSeekAsync(ticks);
@@ -2358,6 +2322,10 @@ void OnAnimTick() {
     {
         POINT cursor{};
         GetCursorPos(&cursor);
+        int tickDy = (g_notch.lastCursor.x || g_notch.lastCursor.y)
+                         ? cursor.y - g_notch.lastCursor.y
+                         : 0;
+        if (tickDy > 300 || tickDy < -300) tickDy = 0; // teleport, not a slide
         RECT windowRect{};
         GetWindowRect(g_notch.hwnd, &windowRect);
         int pillW = static_cast<int>(std::lround(g_notch.curW));
@@ -2393,6 +2361,92 @@ void OnAnimTick() {
             PositionNotch(g_notch.curW, g_notch.curH);
             SetWindowPos(g_notch.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+        }
+
+        // Trackpad edge slides: while the cursor stays pinned to a
+        // monitor side edge, accumulated vertical travel drives actions
+        // — right edge: volume keys (down = quieter, up = louder); left
+        // edge: track skips (down = next, up = previous). The top strip
+        // is excluded (the notch lives there), travel must accumulate
+        // past a step while in the strip at sufficient speed (see the
+        // speed/distance logic below), and leaving the strip or pausing
+        // resets it, so parking/passing along an edge is inert.
+        {
+            int side = 0;
+            int strip = std::max(2, S(2));
+            if (cursor.y >= monitor.top + S(60)) {
+                if (cursor.x >= monitor.right - strip) side = 1;
+                else if (cursor.x <= monitor.left + strip - 1) side = -1;
+            }
+            bool active = g_notch.edgeSlide && !g_notch.userHidden &&
+                          !g_notch.pressActive && side != 0;
+            if (!active || side != g_notch.edgeSide) {
+                g_notch.edgeSide = side;
+                g_notch.edgeAccum = 0;
+                g_notch.edgeVel = 0;
+                g_notch.edgeCoolUntil = 0;
+                g_notch.edgeLastTick = now;
+            } else {
+                // Speed/distance logic:
+                // - Velocity (EMA of per-tick dy/dt) distinguishes a
+                //   deliberate slide from creeping along the edge toward
+                //   a corner: below the speed floor nothing fires and
+                //   banked distance decays away instead of firing late.
+                // - Volume steps scale inversely with speed (fast flick =
+                //   bigger jump, slow slide = fine steps); track skips do
+                //   the opposite (fast flick = one skip, wider spacing).
+                // - A fired skip re-arms after a cooldown, so one long
+                //   slide cannot burn through several tracks.
+                double dtSec = static_cast<double>(now - g_notch.edgeLastTick) / 1000.0;
+                if (now - g_notch.edgeLastTick > 800) {
+                    g_notch.edgeAccum = 0;
+                    g_notch.edgeVel = 0;
+                }
+                g_notch.edgeLastTick = now;
+                if (dtSec < 0.001) dtSec = 0.001;
+                if (dtSec > 0.1) dtSec = 0.1;
+                double instVel = static_cast<double>(tickDy) / dtSec;
+                g_notch.edgeVel = g_notch.edgeVel * 0.65 + instVel * 0.35;
+                double speed = std::abs(g_notch.edgeVel);
+                if (tickDy > 1 || tickDy < -1) g_notch.edgeAccum += tickDy; // jitter deadzone
+                if (side > 0) {
+                    if (speed < 90.0) {
+                        g_notch.edgeAccum = g_notch.edgeAccum * 3 / 4; // creep: forget distance
+                    } else {
+                        double scale = std::clamp(500.0 / speed, 0.5, 1.75);
+                        int step = std::max(6, static_cast<int>(std::lround(S(36) * scale)));
+                        while (g_notch.edgeAccum >= step) {
+                            SendVolumeKey(false);
+                            g_notch.edgeAccum -= step;
+                        }
+                        while (g_notch.edgeAccum <= -step) {
+                            SendVolumeKey(true);
+                            g_notch.edgeAccum += step;
+                        }
+                    }
+                } else {
+                    if (speed < 150.0) {
+                        g_notch.edgeAccum = g_notch.edgeAccum * 3 / 4;
+                    } else if (now < g_notch.edgeCoolUntil) {
+                        g_notch.edgeAccum = 0; // re-arming after a skip: discard travel
+                    } else {
+                        double scale = std::clamp(speed / 500.0, 1.0, 2.0);
+                        int step = std::max(16, static_cast<int>(std::lround(S(72) * scale)));
+                        while (g_notch.edgeAccum >= step) {
+                            SendMediaCommand(2); // next track
+                            g_notch.edgeAccum -= step;
+                            g_notch.edgeCoolUntil = now + 250;
+                            break; // one skip per re-arm cycle
+                        }
+                        while (g_notch.edgeAccum <= -step) {
+                            SendMediaCommand(0); // previous track
+                            g_notch.edgeAccum += step;
+                            g_notch.edgeCoolUntil = now + 250;
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2614,6 +2668,8 @@ std::wstring g_ownClipPath; // image path / first file path we copied ourselves
 ULONGLONG g_ownClipTick = 0;
 
 bool CopyTextToClipboard(const std::wstring& text) {
+    // (size + 1) * sizeof(wchar_t) must not wrap before GlobalAlloc/memcpy.
+    if (text.size() >= std::numeric_limits<size_t>::max() / sizeof(wchar_t)) return false;
     g_ownClipText = text;
     g_ownClipTick = GetTickCount64();
     if (!OpenClipboard(g_notch.hwnd)) return false;
@@ -2621,9 +2677,11 @@ bool CopyTextToClipboard(const std::wstring& text) {
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
     bool ok = false;
     if (mem) {
-        memcpy(GlobalLock(mem), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
-        GlobalUnlock(mem);
-        ok = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+        if (void* locked = GlobalLock(mem)) {
+            memcpy(locked, text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(mem);
+            ok = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+        }
         if (!ok) GlobalFree(mem);
     }
     CloseClipboard();
@@ -2652,11 +2710,22 @@ bool CopyFilesToClipboard(const std::vector<std::wstring>& paths) {
     g_ownClipPath = paths.empty() ? L"" : paths[0];
     g_ownClipTick = GetTickCount64();
     size_t total = sizeof(DROPFILES);
-    for (auto& p : paths) total += (p.size() + 1) * sizeof(wchar_t);
+    for (auto& p : paths) {
+        // Check each addition so the CF_HDROP allocation size cannot wrap.
+        if (p.size() >= std::numeric_limits<size_t>::max() / sizeof(wchar_t)) return false;
+        const size_t bytes = (p.size() + 1) * sizeof(wchar_t);
+        if (bytes > std::numeric_limits<size_t>::max() - total) return false;
+        total += bytes;
+    }
+    if (sizeof(wchar_t) > std::numeric_limits<size_t>::max() - total) return false;
     total += sizeof(wchar_t);
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, total);
     if (!mem) return false;
     DROPFILES* drop = static_cast<DROPFILES*>(GlobalLock(mem));
+    if (!drop) {
+        GlobalFree(mem);
+        return false;
+    }
     drop->pFiles = sizeof(DROPFILES);
     drop->pt.x = 0;
     drop->pt.y = 0;
@@ -2682,6 +2751,7 @@ bool CopyFilesToClipboard(const std::vector<std::wstring>& paths) {
 
 // Finds an "H:MM" token; returns its span.
 bool FindClockToken(const std::wstring& text, size_t* posOut, int* hourOut, int* minOut, size_t* lenOut) {
+    if (!posOut || !hourOut || !minOut || !lenOut) return false;
     for (size_t i = 0; i + 2 < text.size(); ++i) {
         if (!iswdigit(text[i])) continue;
         size_t j = i;
@@ -2689,8 +2759,14 @@ bool FindClockToken(const std::wstring& text, size_t* posOut, int* hourOut, int*
         if (j >= text.size() || text[j] != L':') continue;
         size_t k = j + 1;
         if (k + 1 >= text.size() || !iswdigit(text[k]) || !iswdigit(text[k + 1])) continue;
-        int h = _wtoi(text.substr(i, j - i).c_str());
-        int m = _wtoi(text.substr(k, 2).c_str());
+        // Capped accumulation: a long digit run must not overflow before
+        // the range check below rejects it.
+        int h = 0;
+        for (size_t d = i; d < j; ++d) {
+            h = h * 10 + (text[d] - L'0');
+            if (h > 23) break;
+        }
+        int m = (text[k] - L'0') * 10 + (text[k + 1] - L'0');
         if (h > 23 || m > 59) continue;
         *posOut = i;
         *hourOut = h;
@@ -2726,13 +2802,19 @@ void HandleInputDone(int kind, const std::wstring& rawText) {
         if (FindClockToken(text, &pos, &h, &m, &len)) {
             StartCustomTimerMs((static_cast<ULONGLONG>(h) * 60 + m) * 60000ULL);
         } else {
-            ULONGLONG value = 0;
             ULONGLONG mult = 60000ULL;
             std::wstring lower = Lower(text);
             if (lower.find(L'h') != std::wstring::npos) mult = 3600000ULL;
             else if (lower.find(L's') != std::wstring::npos) mult = 1000ULL;
-            value = _wtoi(text.c_str());
-            if (value > 0) StartCustomTimerMs(value * mult);
+            errno = 0;
+            wchar_t* end = nullptr;
+            const long parsed = wcstol(text.c_str(), &end, 10);
+            if (errno != ERANGE && end != text.c_str() && parsed > 0) {
+                const ULONGLONG value = static_cast<ULONGLONG>(parsed);
+                if (value <= std::numeric_limits<ULONGLONG>::max() / mult) {
+                    StartCustomTimerMs(value * mult);
+                }
+            }
         }
         break;
     }
@@ -2744,13 +2826,14 @@ void HandleInputDone(int kind, const std::wstring& rawText) {
 }
 
 int GetEncoderClsid(const wchar_t* mime, CLSID* clsid) {
+    if (!mime || !clsid) return -1;
     UINT count = 0, size = 0;
     if (Gdiplus::GetImageEncodersSize(&count, &size) != Gdiplus::Ok || size == 0) return -1;
     std::vector<BYTE> buffer(size);
     Gdiplus::ImageCodecInfo* info = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
     if (Gdiplus::GetImageEncoders(count, size, info) != Gdiplus::Ok) return -1;
     for (UINT i = 0; i < count; ++i) {
-        if (wcscmp(info[i].MimeType, mime) == 0) {
+        if (info[i].MimeType && wcscmp(info[i].MimeType, mime) == 0) {
             *clsid = info[i].Clsid;
             return static_cast<int>(i);
         }

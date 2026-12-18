@@ -60,7 +60,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int showCmd) {
 
     Gdiplus::GdiplusStartupInput gdiplusInput;
     ULONG_PTR gdiplusToken = 0;
-    Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusInput, nullptr);
+    if (Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusInput, nullptr) != Gdiplus::Ok) {
+        if (mutex) CloseHandle(mutex);
+        return 1;
+    }
 
 #if defined(_MSC_VER)
     bool winrtReady = false;
@@ -68,6 +71,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int showCmd) {
         winrt::init_apartment(winrt::apartment_type::single_threaded);
         winrtReady = true;
     } catch (...) {
+        // No WinRT: the notch music screen stays inert, the rest of the
+        // app (rules, tray, keyboard hook) does not depend on it.
     }
 #endif
 
@@ -76,7 +81,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int showCmd) {
 #if defined(_MSC_VER)
     if (winrtReady) winrt::uninit_apartment();
 #endif
-    Gdiplus::GdiplusShutdown(gdiplusToken);
+    if (gdiplusToken != 0) Gdiplus::GdiplusShutdown(gdiplusToken);
     if (mutex) CloseHandle(mutex);
     return result;
 }

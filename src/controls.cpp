@@ -79,8 +79,7 @@ void PaintButton(HWND hwnd, ButtonData* data) {
 
     switch (data->style) {
     case ButtonStyle::Primary:
-        fill = !enabled ? theme::kRaised
-                        : down ? theme::kTextMuted : hot ? theme::kText : theme::kText;
+        fill = !enabled ? theme::kRaised : down ? theme::kTextMuted : theme::kText;
         textColor = enabled ? theme::kBg : theme::kTextMuted;
         break;
     case ButtonStyle::Secondary:
@@ -265,6 +264,7 @@ LRESULT CALLBACK ButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_NCCREATE: {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        if (!cs) return FALSE;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
         return TRUE;
     }
@@ -335,6 +335,7 @@ LRESULT CALLBACK SwitchProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_NCCREATE: {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        if (!cs) return FALSE;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
         return TRUE;
     }
@@ -404,6 +405,7 @@ LRESULT CALLBACK CheckProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_NCCREATE: {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        if (!cs) return FALSE;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
         return TRUE;
     }
@@ -473,6 +475,7 @@ LRESULT CALLBACK SegmentsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_NCCREATE: {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        if (!cs) return FALSE;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
         return TRUE;
     }
@@ -645,7 +648,7 @@ int SegmentIndex(HWND control) {
 
 void SetSegmentIndex(HWND control, int index) {
     SegmentData* data = Data<SegmentData>(control);
-    if (!data) return;
+    if (!data || data->items.empty()) return;
     if (index < 0) index = 0;
     if (index >= static_cast<int>(data->items.size())) index = static_cast<int>(data->items.size()) - 1;
     if (data->selected == index) return;
