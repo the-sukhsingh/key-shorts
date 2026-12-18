@@ -2668,6 +2668,8 @@ std::wstring g_ownClipPath; // image path / first file path we copied ourselves
 ULONGLONG g_ownClipTick = 0;
 
 bool CopyTextToClipboard(const std::wstring& text) {
+    // (size + 1) * sizeof(wchar_t) must not wrap before GlobalAlloc/memcpy.
+    if (text.size() >= std::numeric_limits<size_t>::max() / sizeof(wchar_t)) return false;
     g_ownClipText = text;
     g_ownClipTick = GetTickCount64();
     if (!OpenClipboard(g_notch.hwnd)) return false;
@@ -2708,7 +2710,14 @@ bool CopyFilesToClipboard(const std::vector<std::wstring>& paths) {
     g_ownClipPath = paths.empty() ? L"" : paths[0];
     g_ownClipTick = GetTickCount64();
     size_t total = sizeof(DROPFILES);
-    for (auto& p : paths) total += (p.size() + 1) * sizeof(wchar_t);
+    for (auto& p : paths) {
+        // Check each addition so the CF_HDROP allocation size cannot wrap.
+        if (p.size() >= std::numeric_limits<size_t>::max() / sizeof(wchar_t)) return false;
+        const size_t bytes = (p.size() + 1) * sizeof(wchar_t);
+        if (bytes > std::numeric_limits<size_t>::max() - total) return false;
+        total += bytes;
+    }
+    if (sizeof(wchar_t) > std::numeric_limits<size_t>::max() - total) return false;
     total += sizeof(wchar_t);
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, total);
     if (!mem) return false;

@@ -5,6 +5,7 @@
 #include <gdiplus.h>
 
 #include <algorithm>
+#include <climits>
 
 namespace theme {
 namespace {
@@ -175,6 +176,9 @@ void FillEllipse(HDC dc, const RECT& r, COLORREF color) {
 }
 
 void DrawLabel(HDC dc, const std::wstring& text, const RECT& r, HFONT font, COLORREF color, UINT flags) {
+    // DrawTextW takes an int cch: refuse a string that cannot be represented
+    // instead of truncating its length to a negative/garbage value.
+    if (text.size() > static_cast<size_t>(INT_MAX)) return;
     HGDIOBJ old = SelectObject(dc, font);
     SetTextColor(dc, color);
     SetBkMode(dc, TRANSPARENT);
@@ -184,6 +188,7 @@ void DrawLabel(HDC dc, const std::wstring& text, const RECT& r, HFONT font, COLO
 }
 
 SIZE MeasureText(HDC dc, const std::wstring& text, HFONT font) {
+    if (text.size() > static_cast<size_t>(INT_MAX)) return SIZE{};
     HGDIOBJ old = SelectObject(dc, font);
     SIZE size{};
     GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
