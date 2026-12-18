@@ -1,11 +1,12 @@
 #include "util.h"
 
 #include <shlobj.h>
+#include <climits>
 #include <cwctype>
 #include <cstdio>
 
 std::wstring Utf8ToWide(const std::string& text) {
-    if (text.empty()) return {};
+    if (text.empty() || text.size() > static_cast<size_t>(INT_MAX)) return {};
     int len = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
     if (len <= 0) return {};
     std::wstring out(static_cast<size_t>(len), L'\0');
@@ -15,7 +16,7 @@ std::wstring Utf8ToWide(const std::string& text) {
 }
 
 std::string WideToUtf8(const std::wstring& text) {
-    if (text.empty()) return {};
+    if (text.empty() || text.size() > static_cast<size_t>(INT_MAX)) return {};
     int len = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
     if (len <= 0) return {};
     std::string out(static_cast<size_t>(len), '\0');
@@ -39,7 +40,7 @@ std::wstring Lower(std::wstring text) {
 }
 
 bool EqualsI(const std::wstring& a, const std::wstring& b) {
-    if (a.size() != b.size()) return false;
+    if (a.size() != b.size() || a.size() > static_cast<size_t>(INT_MAX)) return false;
     return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 
@@ -62,6 +63,9 @@ std::wstring ConfigPath() {
 
 std::wstring ExePath() {
     std::wstring out(MAX_PATH, L'\0');
+    // A real module path is far below this; cap the growth so a buffer that
+    // never fits cannot double forever.
+    constexpr size_t kMaxPathChars = 32 * 1024;
     for (;;) {
         DWORD n = GetModuleFileNameW(nullptr, out.data(), static_cast<DWORD>(out.size()));
         if (n == 0) return {};
@@ -69,6 +73,7 @@ std::wstring ExePath() {
             out.resize(n);
             return out;
         }
+        if (out.size() >= kMaxPathChars) return {};
         out.resize(out.size() * 2);
     }
 }
