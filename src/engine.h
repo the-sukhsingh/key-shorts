@@ -87,6 +87,7 @@ private:
     void StartRepeat(int vk, const CompiledRule& rule);
     void StopRepeat(int vk);
 
+    void CancelSpotifyPending();
     void WorkerMain();
     void RunJob(const Job& job);
     void RunMacro(const std::wstring& macro);

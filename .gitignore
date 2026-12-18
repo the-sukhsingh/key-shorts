@@ -1,4 +1,5 @@
 build/
+build-*/
 out/
 .vs/
 *.user
@@ -14,4 +15,11 @@ out/
 .agents/
 .nightshift/
 build-log.txt
-/build-verify/
+# In-source CMake / Visual Studio artifacts (cmake -S . -B . etc.)
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.vcxproj
+*.vcxproj.filters
+*.sln
+*.res

@@ -156,7 +156,7 @@ bool ReadTextFile(const std::wstring& path, std::wstring* out) {
     if (file == INVALID_HANDLE_VALUE) return false;
 
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file, &size) || size.QuadPart > 4 * 1024 * 1024) {
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || size.QuadPart > 4 * 1024 * 1024) {
         CloseHandle(file);
         return false;
     }
@@ -202,7 +202,10 @@ bool WriteTextFileAtomic(const std::wstring& path, const std::wstring& text) {
     bool ok = true;
     while (total < utf8.size()) {
         DWORD chunk = 0;
-        DWORD want = static_cast<DWORD>(utf8.size() - total);
+        // Write in bounded chunks: casting a >4 GiB remainder to DWORD
+        // would truncate to a short/zero write instead of failing loudly.
+        const size_t remaining = utf8.size() - total;
+        const DWORD want = remaining > (1u << 20) ? (1u << 20) : static_cast<DWORD>(remaining);
         if (!WriteFile(file, utf8.data() + total, want, &chunk, nullptr) || chunk == 0) { ok = false; break; }
         total += chunk;
     }

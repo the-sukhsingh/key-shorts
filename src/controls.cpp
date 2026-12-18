@@ -41,11 +41,14 @@ struct SegmentData {
 
 template <typename T>
 T* Data(HWND hwnd) {
+    if (!hwnd) return nullptr;
     return reinterpret_cast<T*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 }
 
 void Notify(HWND hwnd, int code) {
-    SendMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(hwnd), code),
+    HWND parent = hwnd ? GetParent(hwnd) : nullptr;
+    if (!parent) return;
+    SendMessageW(parent, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(hwnd), code),
                  reinterpret_cast<LPARAM>(hwnd));
 }
 

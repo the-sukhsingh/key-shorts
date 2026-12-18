@@ -45,12 +45,32 @@ HBRUSH g_disabledBrush = nullptr;
 HBRUSH g_bgBrush = nullptr;
 
 constexpr int kTypes[] = {RT_REMAP, RT_LAUNCH, RT_COMMAND, RT_SENDKEYS, RT_SPOTIFY};
+constexpr int kTypeCount = static_cast<int>(sizeof(kTypes) / sizeof(kTypes[0]));
+
+// Per-type dialog copy, indexed in kTypes order. (Spotify rows are never
+// shown as fields, but keep its hint for completeness.)
+struct TypeInfo {
+    const wchar_t* label;
+    const wchar_t* placeholder;
+    const wchar_t* hint;
+};
+constexpr TypeInfo kTypeInfo[] = {
+    {L"Map to", L"Esc, Ctrl+C, LCtrl", L"Remaps always block the original key."},
+    {L"Program", L"wt.exe or https://example.com",
+     L"Reuse open windows cycles through the app's windows on each press."},
+    {L"Command", L"shutdown /s /t 0", L""},
+    {L"Send keys", L"Hello{ENTER} or {CTRL}c",
+     L"Repeat while held repeats the sequence while the trigger is held."},
+    {L"Send keys", L"Hello{ENTER} or {CTRL}c",
+     L"Toggles Spotify play/pause. Press twice quickly for next track, three times for previous."},
+};
 
 std::wstring GetControlText(HWND control) {
     int length = GetWindowTextLengthW(control);
+    if (length < 0) length = 0;
     std::wstring text(static_cast<size_t>(length) + 1, L'\0');
     int copied = GetWindowTextW(control, text.data(), length + 1);
-    text.resize(static_cast<size_t>(copied));
+    text.resize(copied > 0 ? static_cast<size_t>(copied) : 0);
     return text;
 }
 
@@ -93,10 +113,18 @@ void InvalidateWell(HWND dialog, const RECT& well) {
     InvalidateRect(dialog, &rect, FALSE);
 }
 
-int SelectedType() {
+int SelectedTypeIndex() {
     int index = ui::SegmentIndex(g_type);
-    if (index < 0 || index >= 5) index = 1;
-    return kTypes[index];
+    if (index < 0 || index >= kTypeCount) index = 1;
+    return index;
+}
+
+int SelectedType() {
+    return kTypes[SelectedTypeIndex()];
+}
+
+const TypeInfo& CurrentTypeInfo() {
+    return kTypeInfo[SelectedTypeIndex()];
 }
 
 bool IsAppScope() {
@@ -104,44 +132,15 @@ bool IsAppScope() {
 }
 
 const wchar_t* TargetLabel() {
-    switch (SelectedType()) {
-    case RT_REMAP:
-        return L"Map to";
-    case RT_LAUNCH:
-        return L"Program";
-    case RT_COMMAND:
-        return L"Command";
-    default:
-        return L"Send keys";
-    }
+    return CurrentTypeInfo().label;
 }
 
 const wchar_t* TargetPlaceholder() {
-    switch (SelectedType()) {
-    case RT_REMAP:
-        return L"Esc, Ctrl+C, LCtrl";
-    case RT_LAUNCH:
-        return L"wt.exe or https://example.com";
-    case RT_COMMAND:
-        return L"shutdown /s /t 0";
-    default:
-        return L"Hello{ENTER} or {CTRL}c";
-    }
+    return CurrentTypeInfo().placeholder;
 }
 
 std::wstring ContextHint() {
-    switch (SelectedType()) {
-    case RT_REMAP:
-        return L"Remaps always block the original key.";
-    case RT_LAUNCH:
-        return L"Reuse open windows cycles through the app's windows on each press.";
-    case RT_SENDKEYS:
-        return L"Repeat while held repeats the sequence while the trigger is held.";
-    case RT_SPOTIFY:
-        return L"Toggles Spotify play/pause. Press twice quickly for next track, three times for previous.";
-    default:
-        return L"";
-    }
+    return CurrentTypeInfo().hint;
 }
 
 void SetPlaceholder(HWND edit, const wchar_t* text) {
@@ -230,8 +229,10 @@ LRESULT CALLBACK CaptureProc(int code, WPARAM wParam, LPARAM lParam) {
 }
 
 void RestoreCaptureButtons(HWND dialog) {
-    if (g_setTrigger) ui::SetButtonText(g_setTrigger, L"Set");
-    if (g_setTarget) ui::SetButtonText(g_setTarget, L"Set key");
+    // EndCapture also runs from WM_DESTROY, after child controls are gone:
+    // touching those handles could hit a recycled HWND.
+    if (g_setTrigger && IsWindow(g_setTrigger)) ui::SetButtonText(g_setTrigger, L"Set");
+    if (g_setTarget && IsWindow(g_setTarget)) ui::SetButtonText(g_setTarget, L"Set key");
     if (dialog) {
         InvalidateWell(dialog, TriggerWell());
         RECT hintRect{S(24), S(404), S(536), S(426)};
@@ -351,7 +352,7 @@ void PaintDialog(HWND dialog) {
     EndPaint(dialog, &ps);
 }
 
-void LayoutDialog(HWND /*dialog*/) {
+void LayoutDialog() {
     auto place = [&](HWND edit, const RECT& rect) {
         MoveWindow(edit, rect.left + S(10), rect.top + S(6), (rect.right - rect.left) - S(20), S(20),
                    TRUE);
@@ -507,7 +508,7 @@ INT_PTR CALLBACK RuleDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM
         g_save = ui::Button(dialog, IDOK, L"Save", nullptr, ui::ButtonStyle::Primary, S(448),
                             S(448), S(88), S(36));
 
-        LayoutDialog(dialog);
+        LayoutDialog();
 
         SetPlaceholder(g_trigger, L"Not set");
         SetPlaceholder(g_args, L"Optional");
@@ -520,7 +521,7 @@ INT_PTR CALLBACK RuleDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM
         SetWindowTextW(g_app, g_editRule->app.c_str());
 
         int typeIndex = 1;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < kTypeCount; ++i) {
             if (kTypes[i] == g_editRule->type) typeIndex = i;
         }
         ui::SetSegmentIndex(g_type, typeIndex);

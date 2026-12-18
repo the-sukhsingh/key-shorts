@@ -48,6 +48,9 @@ constexpr wchar_t kGlyphFolder[] = L"\xE8B7";
 constexpr wchar_t kGlyphKeyboard[] = L"\xE765";
 constexpr wchar_t kGlyphCheck[] = L"\xE73E";
 
+constexpr int kHotkeyLaunch = 3101;
+constexpr int kHotkeyHide = 3102;
+
 int g_sel = -1;
 int g_hover = -1;
 int g_scroll = 0;
@@ -69,9 +72,6 @@ void DeleteSelectedRule();
 void ToggleRuleEnabled(int index);
 bool PersistConfig();
 void ApplyEngine();
-void OnListAdd();
-void OnListActivate();
-void OnListToggle(int index);
 
 int HeaderH() {
     return theme::S(38);
@@ -130,6 +130,7 @@ bool WriteStartupEntry(bool enabled) {
 
     bool ok = true;
     if (enabled) {
+        ok = false; // only a successful RegSetValueExW below may clear this
         std::wstring command = L"\"" + ExePath() + L"\" --tray";
         // RegSetValueExW takes a DWORD byte count: refuse a command whose
         // byte length cannot be represented instead of truncating it.
@@ -403,18 +404,6 @@ void ToggleRuleEnabled(int index) {
     RefreshList();
 }
 
-void OnListAdd() {
-    AddRule();
-}
-
-void OnListActivate() {
-    EditSelectedRule();
-}
-
-void OnListToggle(int index) {
-    ToggleRuleEnabled(index);
-}
-
 void ShowTrayMenu() {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
@@ -485,7 +474,7 @@ void PaintList(HDC dc, int width, int height) {
 
     HRGN clip = CreateRoundRectRgn(0, 0, width + 1, height + 1, theme::S(12), theme::S(12));
     int saved = SaveDC(dc);
-    SelectClipRgn(dc, clip);
+    if (saved && clip) SelectClipRgn(dc, clip);
 
     Columns columns = ListColumns(width);
     int header = HeaderH();
@@ -605,7 +594,7 @@ void PaintList(HDC dc, int width, int height) {
                                                        : RGB(0x2A, 0x2A, 0x2E));
     }
 
-    RestoreDC(dc, saved);
+    if (saved) RestoreDC(dc, saved);
     if (clip) DeleteObject(clip);
 
     theme::StrokeRound(dc, card, theme::S(12), theme::kHairline);
@@ -765,7 +754,7 @@ LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
         if (g_cfg.rules.empty()) {
             POINT point{x, y};
-            if (PtInRect(&g_emptyButton, point)) OnListAdd();
+            if (PtInRect(&g_emptyButton, point)) AddRule();
             return 0;
         }
 
@@ -790,14 +779,12 @@ LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
         int index = HitRow(y);
         if (index >= 0) {
-            Columns columns = ListColumns(g_list ? [&] {
-                RECT rc{};
-                GetClientRect(hwnd, &rc);
-                return rc.right;
-            }() : 0);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            Columns columns = ListColumns(rc.right);
             if (x >= columns.check && x <= columns.check + theme::S(16)) {
                 SelectRule(index);
-                OnListToggle(index);
+                ToggleRuleEnabled(index);
                 return 0;
             }
             SelectRule(index);
@@ -809,7 +796,7 @@ LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         int index = HitRow(GET_Y_LPARAM(lParam));
         if (index >= 0) {
             SelectRule(index);
-            OnListActivate();
+            EditSelectedRule();
         }
         return 0;
     }
@@ -892,10 +879,10 @@ LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             SelectRule(count - 1);
             return 0;
         case VK_SPACE:
-            if (g_sel >= 0) OnListToggle(g_sel);
+            if (g_sel >= 0) ToggleRuleEnabled(g_sel);
             return 0;
         case VK_RETURN:
-            if (g_sel >= 0) OnListActivate();
+            if (g_sel >= 0) EditSelectedRule();
             return 0;
         case VK_DELETE:
             if (g_sel >= 0) DeleteSelectedRule();
@@ -1010,8 +997,6 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     }
 
     case WM_HOTKEY: {
-        const int kHotkeyLaunch = 3101;
-        const int kHotkeyHide = 3102;
         if (wParam == kHotkeyLaunch && g_notch) {
             PostMessageW(g_notch, WM_APP_NOTCHLAUNCH, 0, 0);
         } else if (wParam == kHotkeyHide && g_notch) {
@@ -1065,8 +1050,12 @@ int RunApp(HINSTANCE instance, int showCmd, bool startHidden) {
     if (dpi == 0) dpi = 96;
     theme::SetDpi(dpi);
 
+    // Load() also fails for an existing but unreadable/oversized file;
+    // only a genuinely missing file is a first run. Seeding defaults on
+    // any failure would overwrite (and silently wipe) that existing file.
+    bool fileExists = GetFileAttributesW(ConfigPath().c_str()) != INVALID_FILE_ATTRIBUTES;
     bool existed = g_cfg.Load();
-    if (!existed) {
+    if (!existed && !fileExists) {
         g_cfg.enabled = true;
         g_cfg.runAtStartup = true;
         g_cfg.Save();
@@ -1147,8 +1136,6 @@ int RunApp(HINSTANCE instance, int showCmd, bool startHidden) {
     g_notch = CreateDesktopNotch(g_hwnd, instance, g_cfg.notchPositionPermille);
 
     // Island hotkeys: Alt+Space opens the launcher, Ctrl+Alt+Shift+I hides it.
-    const int kHotkeyLaunch = 3101;
-    const int kHotkeyHide = 3102;
     if (!RegisterHotKey(g_hwnd, kHotkeyLaunch, MOD_ALT, VK_SPACE)) {
         RegisterHotKey(g_hwnd, kHotkeyLaunch, MOD_CONTROL | MOD_ALT, VK_SPACE);
     }
@@ -1174,8 +1161,8 @@ int RunApp(HINSTANCE instance, int showCmd, bool startHidden) {
         DispatchMessageW(&msg);
     }
 
-    UnregisterHotKey(g_hwnd, 3101);
-    UnregisterHotKey(g_hwnd, 3102);
+    UnregisterHotKey(g_hwnd, kHotkeyLaunch);
+    UnregisterHotKey(g_hwnd, kHotkeyHide);
     DestroyNotch(g_notch);
     g_notch = nullptr;
 

@@ -387,6 +387,7 @@ int g_inputKind = IN_ALARM;
 std::wstring g_inputHint;
 HWND g_inputHwnd = nullptr;
 HWND g_inputEdit = nullptr;
+HBRUSH g_inputBrush = nullptr; // deleted with the notch fonts in WM_DESTROY
 
 std::wstring g_inputText;
 
@@ -413,6 +414,7 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
                                     S(12), S(30), S(396), S(24), hwnd, reinterpret_cast<HMENU>(9002),
                                     reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)), nullptr);
+        if (!edit) return -1;
         g_inputEdit = edit;
         WNDPROC old = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(edit, GWLP_WNDPROC,
                                                                   reinterpret_cast<LONG_PTR>(InputEditProc)));
@@ -435,9 +437,8 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetBkColor(dc, RGB(0x12, 0x16, 0x22));
         SetTextColor(dc, g_notch.cText);
-        static HBRUSH brush = nullptr;
-        if (!brush) brush = CreateSolidBrush(RGB(0x12, 0x16, 0x22));
-        return reinterpret_cast<LRESULT>(brush);
+        if (!g_inputBrush) g_inputBrush = CreateSolidBrush(RGB(0x12, 0x16, 0x22));
+        return reinterpret_cast<LRESULT>(g_inputBrush);
     }
     case WM_COMMAND:
         if (LOWORD(wParam) == 9001) {
@@ -460,6 +461,7 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 }
 
 void ShowNotchInput(int kind, const wchar_t* hint, const wchar_t* initial) {
+    if (!g_notch.hwnd) return;
     g_inputKind = kind;
     g_inputHint = hint ? hint : L"";
     HINSTANCE inst = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(g_notch.hwnd, GWLP_HINSTANCE));
@@ -471,8 +473,11 @@ void ShowNotchInput(int kind, const wchar_t* hint, const wchar_t* initial) {
         wc.hInstance = inst;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kInputClass;
-        RegisterClassExW(&wc);
-        registered = true;
+        if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            registered = true;
+        } else {
+            return;
+        }
     }
     if (g_inputHwnd && IsWindow(g_inputHwnd)) DestroyWindow(g_inputHwnd);
     RECT notchRect{};
@@ -515,6 +520,19 @@ void ShowNotchInput(int kind, const wchar_t* hint, const wchar_t* initial) {
 // keys while editing; the island is NOACTIVATE so it never takes focus.
 HHOOK g_clipKeyHook = nullptr;
 
+// Drop least-recent unpinned clips until the history fits its cap (shared
+// by inline add-text and clipboard capture, which grew identical loops).
+void TrimClipsToLimit() {
+    while (g_notch.clips.size() > 50) {
+        int rm = -1;
+        for (int i = static_cast<int>(g_notch.clips.size()) - 1; i >= 0; --i) {
+            if (!g_notch.clips[static_cast<size_t>(i)].pinned) { rm = i; break; }
+        }
+        if (rm < 0) break;
+        g_notch.clips.erase(g_notch.clips.begin() + rm);
+    }
+}
+
 void EndClipEdit(bool commit) {
     if (!g_notch.clipEditSearch && !g_notch.clipEditAdd) return;
     if (commit) {
@@ -529,14 +547,7 @@ void EndClipEdit(bool commit) {
                 c.extra = L"Text";
                 c.tick = GetTickCount64();
                 g_notch.clips.insert(g_notch.clips.begin(), std::move(c));
-                while (g_notch.clips.size() > 50) {
-                    int rm = -1;
-                    for (int i = static_cast<int>(g_notch.clips.size()) - 1; i >= 0; --i) {
-                        if (!g_notch.clips[static_cast<size_t>(i)].pinned) { rm = i; break; }
-                    }
-                    if (rm < 0) break;
-                    g_notch.clips.erase(g_notch.clips.begin() + rm);
-                }
+                TrimClipsToLimit();
                 SaveNotchData();
             }
         }
@@ -572,6 +583,9 @@ LRESULT CALLBACK ClipKeyHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
         }
         if (vk == VK_TAB) return 1;
         auto& ed = g_notch;
+        // The caret indexes the string below; keep it in range even if
+        // the text was replaced/shrunk outside this hook.
+        ed.clipEditCaret = std::clamp(ed.clipEditCaret, 0, static_cast<int>(ed.clipEditText.size()));
         if (vk == VK_BACK) {
             if (ed.clipEditCaret > 0) {
                 ed.clipEditText.erase(static_cast<size_t>(ed.clipEditCaret) - 1, 1);
@@ -749,6 +763,7 @@ std::wstring ClockText() {
 
 
 HFONT MakeLocalFont(HWND hwnd, const wchar_t* face, int points, int weight) {
+    if (!face) return nullptr;
     UINT dpi = 96;
     if (hwnd) {
         UINT d = GetDpiForWindow(hwnd);
@@ -802,7 +817,6 @@ COLORREF LerpColor(COLORREF a, COLORREF b, double t) {
 }
 
 int RadiusFor(double wFloat, int h);
-int TopRadiusFor(int w, int h);
 HRGN ShapeRegion(int w, int h, int rTop, int rBottomL, int rBottomR, int dilate);
 void PresentFrame(int w, int h);
 
@@ -933,11 +947,6 @@ int RadiusFor(double wFloat, int h) {
     return static_cast<int>(std::lround(collapsedR + (expandedR - collapsedR) * f));
 }
 
-int TopRadiusFor(int, int) {
-    // Straight sides: no flare past the pill sides at the top edge.
-    return 0;
-}
-
 // Per-side bottom radii for a pill of size (w, h) at the current notch
 // position. Away from the screen edges both sides keep the full morph
 // radius; as a side approaches its monitor edge the radius shrinks
@@ -1035,11 +1044,11 @@ HRGN ShapeRegion(int w, int h, int rTop, int rBottomL, int rBottomR, int dilate)
 }
 
 double ExpandedWidth() {
-    return static_cast<double>(S(400));
+    return static_cast<double>(S(kPanelW));
 }
 
 SizeWH ExpandedSize() {
-    return {ExpandedWidth(), static_cast<double>(S(154))};
+    return {ExpandedWidth(), static_cast<double>(S(kPanelH))};
 }
 
 SizeWH TargetSize() {
@@ -1074,22 +1083,26 @@ void BeginMotion(SizeWH target) {
     g_notch.animating = true;
 }
 
-void StartAnimation(SizeWH target) {
-    BeginMotion(target);
-}
-
 void Expand(bool pin) {
     if (pin) g_notch.pinned = true;
     if (g_notch.expanded) return;
     g_notch.expanded = true;
-    StartAnimation(TargetSize());
+    BeginMotion(TargetSize());
 }
 
 void Collapse() {
     g_notch.pinned = false;
     if (!g_notch.expanded) return;
     g_notch.expanded = false;
-    StartAnimation(TargetSize());
+    BeginMotion(TargetSize());
+}
+
+// Settle back to compact-rest: clear the pin latch, then collapse.
+void CollapseToRest() {
+    g_notch.restCompact = true;
+    g_notch.pinned = false;
+    g_notch.pinnedOutsideSince = 0;
+    Collapse();
 }
 
 void RetargetToTarget() {
@@ -1239,6 +1252,7 @@ void DrawEqBars(HDC dc, int x, int cy, bool playing) {
 // layered surface (black cores, color ghosts), GDI+ composites correctly.
 void DrawNotchLabel(HDC dc, const std::wstring& textIn, const RECT& rect, HFONT hfont,
                     COLORREF color, int align) {
+    if (!dc || !hfont) return;
     // Strip astral-plane emoji (surrogate pairs + variation selectors):
     // Segoe UI has no glyphs for them and they render as tofu boxes.
     std::wstring text;
@@ -1287,6 +1301,16 @@ void DrawCollapsed(HDC dc, int width, int height) {
     const int edgePad = S(16);
     int x = edgePad;
     CompactInfo info = GetCompactInfo();
+    // Timer chip flush against chipRight; returns the chip's left edge so
+    // the caller can end its label run before it.
+    auto drawTimerChip = [&](int chipRight) {
+        const int chipW = S(48);
+        RECT timerChip{chipRight - chipW, cy - S(9), chipRight, cy + S(9)};
+        theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
+        theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
+        DrawNotchLabel(dc, info.timerText, timerChip, g_notch.calmMetaBold, g_notch.cText, 1);
+        return timerChip.left;
+    };
     if (info.art) {
         int art = S(24);
         // Concentric with the pill's bottom-left arc (center at
@@ -1315,13 +1339,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
         int rightX = width - edgePad - EqWidth();
         int textRight = rightX - S(12);
         if (!info.timerText.empty()) {
-            int chipW = S(48);
-            RECT timerChip{rightX - S(8) - chipW, cy - S(9), rightX - S(8), cy + S(9)};
-            theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
-            theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
-            DrawNotchLabel(dc, info.timerText, timerChip, g_notch.calmMetaBold,
-                           g_notch.cText, 1);
-            textRight = timerChip.left - S(8);
+            textRight = drawTimerChip(rightX - S(8)) - S(8);
         }
         DrawEqGlow(dc, rightX, cy, g_notch.music.playing);
         DrawEqBars(dc, rightX, cy, g_notch.music.playing);
@@ -1342,12 +1360,7 @@ void DrawCollapsed(HDC dc, int width, int height) {
     if (info.kind == 9) color = g_notch.cSecondary;
     int textRight = width - edgePad;
     if (!info.timerText.empty()) {
-        const int chipW = S(48);
-        RECT timerChip{width - edgePad - chipW, cy - S(9), width - edgePad, cy + S(9)};
-        theme::FillRound(dc, timerChip, S(8), g_notch.cRaised);
-        theme::StrokeRound(dc, timerChip, S(8), g_notch.cHairline, 1.0f);
-        DrawNotchLabel(dc, info.timerText, timerChip, g_notch.calmMetaBold, g_notch.cText, 1);
-        textRight = timerChip.left - S(8);
+        textRight = drawTimerChip(width - edgePad) - S(8);
     }
     DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height}, font, color,
                    info.kind == 7 ? 1 : 0);
@@ -1684,7 +1697,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
 
     int radiusL = 0, radiusR = 0;
     SideRadiiFor(rc.right, rc.bottom, radiusL, radiusR);
-    int topRadius = TopRadiusFor(rc.right, rc.bottom);
+    constexpr int topRadius = 0; // straight sides: no flare past the pill sides
     {
         Gdiplus::Graphics g(memory);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -1739,7 +1752,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     // Keep the raster clip well outside the antialiased edge so its pixel
     // steps cannot cut into the smooth corner fringe.
     HRGN clip = ShapeRegion(rc.right, rc.bottom, topRadius, radiusL, radiusR, 6);
-    if (clip) SelectClipRgn(memory, clip);
+    if (saved && clip) SelectClipRgn(memory, clip);
 
     auto drawGlow = [&]() {
         if (!g_notch.music.hasTint ||
@@ -1766,19 +1779,16 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0) {
     };
 
     g_notch.actions.clear();
-    if (!g_notch.expanded && f < 0.55) {
-        DrawCollapsed(memory, rc.right, rc.bottom);
-    } else if (g_notch.expanded && f >= 0.55) {
-        drawGlow();
-        PaintHome(memory, rc.right, rc.bottom);
-    } else if (g_notch.expanded) {
+    // The expanded state only steers the spring target; which screen is
+    // drawn is purely a function of how far the morph has progressed.
+    if (f < 0.55) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else {
         drawGlow();
         PaintHome(memory, rc.right, rc.bottom);
     }
 
-    RestoreDC(memory, saved);
+    if (saved) RestoreDC(memory, saved);
     if (clip) DeleteObject(clip);
 
     BitBlt(dc, dstX, 0, rc.right, rc.bottom, memory, 0, 0, SRCCOPY);
@@ -1869,7 +1879,7 @@ void PresentFrame(int w, int h) {
     SideRadiiFor(w, h, sideL, sideR);
     if (w != g_notch.regionW || h != g_notch.regionH || sideL != g_notch.regionRadL ||
         sideR != g_notch.regionRadR) {
-        HRGN region = ShapeRegion(w, h, TopRadiusFor(w, h), sideL, sideR, 8);
+        HRGN region = ShapeRegion(w, h, 0, sideL, sideR, 8);
         if (region) {
             OffsetRgn(region, offsetX, 0);
             SetWindowRgn(hwnd, region, FALSE);
@@ -2341,9 +2351,9 @@ void OnAnimTick() {
         } else if (nearNow && g_notch.inside) {
             // Passing through at speed: restart the dwell so a fly-by
             // across the pill doesn't count as aiming at it.
-            int dx = cursor.x - g_notch.lastCursor.x;
-            int dy = cursor.y - g_notch.lastCursor.y;
-            if (dx * dx + dy * dy > S(5) * S(5)) {
+            const long long dx = cursor.x - g_notch.lastCursor.x;
+            const long long dy = cursor.y - g_notch.lastCursor.y;
+            if (dx * dx + dy * dy > static_cast<long long>(S(5)) * S(5)) {
                 g_notch.dwellTick = now;
             }
         } else if (!nearNow && g_notch.inside) {
@@ -2848,10 +2858,7 @@ void BodyToggle() {
         Expand(true);
     } else {
         // One click always settles to compact-rest (no pin latch to undo).
-        g_notch.restCompact = true;
-        g_notch.pinned = false;
-        g_notch.pinnedOutsideSince = 0;
-        Collapse();
+        CollapseToRest();
     }
 }
 
@@ -2907,9 +2914,6 @@ void HandleAction(int index) {
         break;
     }
     case A_TimerCancel:
-        if (a.param >= 0 && a.param < static_cast<int>(g_notch.timers.size()))
-            g_notch.timers.erase(g_notch.timers.begin() + a.param);
-        break;
     case A_TimerDismiss:
         if (a.param >= 0 && a.param < static_cast<int>(g_notch.timers.size()))
             g_notch.timers.erase(g_notch.timers.begin() + a.param);
@@ -3047,10 +3051,7 @@ void PumpPendingClick(bool force) {
     if (wantExpand && !g_notch.expanded) {
         Expand(true);
     } else if (!wantExpand && g_notch.expanded) {
-        g_notch.restCompact = true;
-        g_notch.pinned = false;
-        g_notch.pinnedOutsideSince = 0;
-        Collapse();
+        CollapseToRest();
     }
 }
 
@@ -3166,9 +3167,9 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         if (g_notch.pressActive && g_notch.pressHit == Hit::Body) {
             POINT cursor{};
             GetCursorPos(&cursor);
-            int dx = cursor.x - g_notch.dragStartCursor.x;
-            int dy = cursor.y - g_notch.dragStartCursor.y;
-            if (!g_notch.dragging && (dx * dx + dy * dy) > S(6) * S(6)) {
+            const long long dx = cursor.x - g_notch.dragStartCursor.x;
+            const long long dy = cursor.y - g_notch.dragStartCursor.y;
+            if (!g_notch.dragging && (dx * dx + dy * dy) > static_cast<long long>(S(6)) * S(6)) {
                 g_notch.dragging = true;
                 // Drag in compact: shrink to the pill so the expanded panel
                 // doesn't cover the screen while repositioning. After the
@@ -3319,7 +3320,10 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                     PostMessageW(g_notch.appWindow, WM_APP_NOTCHMOVED,
                                  static_cast<WPARAM>(permille), 0);
                 }
-            } else if (g_notch.pressAction >= 0) {
+            } else if (g_notch.pressAction >= 0 &&
+                       g_notch.pressAction < static_cast<int>(g_notch.actions.size())) {
+                // pressAction was indexed at button-down; a repaint since
+                // then may have rebuilt (shrunk) the action list.
                 POINT upPoint{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                 if (HitTestActionIndex(upPoint) == g_notch.pressAction) {
                     int kind = g_notch.actions[static_cast<size_t>(g_notch.pressAction)].kind;
@@ -3361,9 +3365,6 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         return 0;
     }
-
-    case WM_MOUSEWHEEL:
-        return 0;
 
     case WM_CLIPBOARDUPDATE: {
         if (!OpenClipboard(hwnd)) return 0;
@@ -3436,8 +3437,14 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             if (data) {
                 wchar_t* locked = static_cast<wchar_t*>(GlobalLock(data));
                 if (locked) {
-                    std::wstring text = locked;
+                    // Bound the copy by the allocation size: CF_UNICODETEXT
+                    // is supposed to be null-terminated, but foreign
+                    // clipboard owners need not honor that.
+                    const size_t bytes = GlobalSize(data);
+                    std::wstring text(locked, bytes / sizeof(wchar_t));
                     GlobalUnlock(data);
+                    const size_t nul = text.find(L'\0');
+                    if (nul != std::wstring::npos) text.resize(nul);
                     text = Trim(text);
                     bool ownCopy = g_ownClipText == text && GetTickCount64() - g_ownClipTick < 2000;
                     if (!text.empty() && !ownCopy) {
@@ -3472,14 +3479,7 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                 SaveNotchData();
             } else {
                 g_notch.clips.insert(g_notch.clips.begin(), std::move(item));
-                while (g_notch.clips.size() > 50) {
-                    int rm = -1;
-                    for (int i = static_cast<int>(g_notch.clips.size()) - 1; i >= 0; --i) {
-                        if (!g_notch.clips[static_cast<size_t>(i)].pinned) { rm = i; break; }
-                    }
-                    if (rm < 0) break;
-                    g_notch.clips.erase(g_notch.clips.begin() + rm);
-                }
+                TrimClipsToLimit();
                 SaveNotchData();
             }
         }
@@ -3566,6 +3566,7 @@ LRESULT CALLBACK NotchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         if (g_notch.calmMeta) { DeleteObject(g_notch.calmMeta); g_notch.calmMeta = nullptr; }
         if (g_notch.calmMetaBold) { DeleteObject(g_notch.calmMetaBold); g_notch.calmMetaBold = nullptr; }
         if (g_notch.calmTime) { DeleteObject(g_notch.calmTime); g_notch.calmTime = nullptr; }
+        if (g_inputBrush) { DeleteObject(g_inputBrush); g_inputBrush = nullptr; }
         if (g_notch.dibDC) {
             if (g_notch.dibOld) SelectObject(g_notch.dibDC, g_notch.dibOld);
             DeleteDC(g_notch.dibDC);
@@ -3607,8 +3608,9 @@ void RegisterNotchClass(HINSTANCE instance) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kNotchClass;
-    RegisterClassExW(&wc);
-    registered = true;
+    if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        registered = true;
+    }
 }
 
 HWND CreateDesktopNotch(HWND mainWindow, HINSTANCE instance, int initialPermille) {

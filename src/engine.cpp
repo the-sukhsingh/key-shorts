@@ -265,19 +265,16 @@ std::wstring ProcessImageName(DWORD pid) {
 
 struct AppWindow {
     HWND hwnd;
-    int z;
 };
 
 struct AppWindowSearch {
     const std::wstring* exe = nullptr;
     std::vector<AppWindow> windows;
-    int z = 0;
 };
 
 BOOL CALLBACK CollectAppWindowsProc(HWND hwnd, LPARAM param) {
     auto* search = reinterpret_cast<AppWindowSearch*>(param);
     if (!search || !search->exe) return TRUE;
-    int z = search->z++;
     if (!IsWindowVisible(hwnd) || GetWindowTextLengthW(hwnd) == 0) return TRUE;
     if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
     if (IsCloakedWindow(hwnd)) return TRUE;
@@ -287,7 +284,7 @@ BOOL CALLBACK CollectAppWindowsProc(HWND hwnd, LPARAM param) {
     if (!pid) return TRUE;
     if (!EqualsI(ProcessImageName(pid), *search->exe)) return TRUE;
 
-    search->windows.push_back({hwnd, z});
+    search->windows.push_back({hwnd});
     return TRUE;
 }
 
@@ -384,11 +381,10 @@ bool Engine::Start() {
         return false;
     }
 
-    if (readyEvent_) {
-        WaitForSingleObject(readyEvent_, 3000);
-        CloseHandle(readyEvent_);
-        readyEvent_ = nullptr;
-    }
+    // The ready event stays open until Stop() joins the hook thread:
+    // closing it here could race ThreadMain still reading/signaling it
+    // (notably on the 3 s timeout path, before running_ is ever set).
+    if (readyEvent_) WaitForSingleObject(readyEvent_, 3000);
 
     if (!running_.load()) {
         Stop();
@@ -417,10 +413,23 @@ void Engine::Stop() {
     queueCv_.notify_all();
     if (worker_.joinable()) worker_.join();
 
+    // Safe to close now: the hook thread above has been joined (or never
+    // started), so nothing can still signal readyEvent_.
+    if (readyEvent_) {
+        CloseHandle(readyEvent_);
+        readyEvent_ = nullptr;
+    }
+
     for (auto& repeat : repeats_) {
         repeat.active = false;
         repeat.timerId = 0;
     }
+    CancelSpotifyPending();
+    winShield_ = false;
+    paused_.store(false);
+}
+
+void Engine::CancelSpotifyPending() {
     for (int vk = 0; vk < 256; ++vk) {
         if (spotifyPending_[vk].active) {
             if (spotifyPending_[vk].timerId) KillTimer(nullptr, spotifyPending_[vk].timerId);
@@ -428,8 +437,6 @@ void Engine::Stop() {
             spotifyPending_[vk].active = false;
         }
     }
-    winShield_ = false;
-    paused_.store(false);
 }
 
 int Engine::Reload(const Config& config, bool enabled) {
@@ -437,13 +444,7 @@ int Engine::Reload(const Config& config, bool enabled) {
     compiled.reserve(config.rules.size());
     int invalid = 0;
 
-    for (int vk = 0; vk < 256; ++vk) {
-        if (spotifyPending_[vk].active) {
-            if (spotifyPending_[vk].timerId) KillTimer(nullptr, spotifyPending_[vk].timerId);
-            spotifyPending_[vk].timerId = 0;
-            spotifyPending_[vk].active = false;
-        }
-    }
+    CancelSpotifyPending();
 
     for (const Rule& rule : config.rules) {
         if (!rule.enabled) continue;
@@ -1001,15 +1002,21 @@ void CALLBACK Engine::RepeatTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
 
 void CALLBACK Engine::SpotifyTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
     Engine& engine = Instance();
-    if (!engine.enabled_.load()) return;
+    const bool enabled = engine.enabled_.load();
 
     for (int vk = 0; vk < 256; ++vk) {
         SpotifyPending& pending = engine.spotifyPending_[vk];
         if (pending.timerId == id && pending.active) {
-            int action = (pending.clicks >= 3) ? 2 : (pending.clicks == 2 ? 1 : 0);
-            pending.job.type = RT_SPOTIFY;
-            pending.job.spotifyAction = action;
-            engine.EnqueueJob(pending.job);
+            // SetTimer timers repeat: always consume the pending gesture
+            // and kill the timer here. Returning early while disabled
+            // would leave the periodic timer firing (and a stale gesture
+            // flushing on some later press) indefinitely.
+            if (enabled) {
+                int action = (pending.clicks >= 3) ? 2 : (pending.clicks == 2 ? 1 : 0);
+                pending.job.type = RT_SPOTIFY;
+                pending.job.spotifyAction = action;
+                engine.EnqueueJob(pending.job);
+            }
             pending.active = false;
             pending.timerId = 0;
             KillTimer(nullptr, id);

@@ -53,13 +53,13 @@ void AddRoundRect(Gdiplus::GraphicsPath& path, const RECT& r, int radius) {
     int h = r.bottom - r.top;
     if (w <= 0 || h <= 0) return;
 
-    int d = radius * 2;
-    if (d > w) d = w;
-    if (d > h) d = h;
-    if (d <= 0) {
+    if (radius <= 0) {
         path.AddRectangle(Gdiplus::Rect(r.left, r.top, w, h));
         return;
     }
+    // Clamp before doubling: radius * 2 would overflow for huge radii.
+    const int maxDiameter = std::min(w, h);
+    const int d = radius > maxDiameter / 2 ? maxDiameter : radius * 2;
     path.AddArc(r.left, r.top, d, d, 180, 90);
     path.AddArc(r.right - d, r.top, d, d, 270, 90);
     path.AddArc(r.right - d, r.bottom - d, d, d, 0, 90);
@@ -143,6 +143,7 @@ void ApplyDarkChrome(HWND hwnd) {
 }
 
 void FillSolid(HDC dc, const RECT& r, COLORREF color) {
+    if (!dc) return;
     HGDIOBJ old = SelectObject(dc, GetStockObject(DC_BRUSH));
     SetDCBrushColor(dc, color);
     FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -150,6 +151,7 @@ void FillSolid(HDC dc, const RECT& r, COLORREF color) {
 }
 
 void FillRound(HDC dc, const RECT& r, int radius, COLORREF color) {
+    if (!dc) return;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath path;
@@ -159,6 +161,7 @@ void FillRound(HDC dc, const RECT& r, int radius, COLORREF color) {
 }
 
 void StrokeRound(HDC dc, const RECT& r, int radius, COLORREF color, float width) {
+    if (!dc) return;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath path;
@@ -168,6 +171,7 @@ void StrokeRound(HDC dc, const RECT& r, int radius, COLORREF color, float width)
 }
 
 void FillEllipse(HDC dc, const RECT& r, COLORREF color) {
+    if (!dc) return;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::SolidBrush brush(ToGdi(color));
@@ -178,8 +182,11 @@ void FillEllipse(HDC dc, const RECT& r, COLORREF color) {
 void DrawLabel(HDC dc, const std::wstring& text, const RECT& r, HFONT font, COLORREF color, UINT flags) {
     // DrawTextW takes an int cch: refuse a string that cannot be represented
     // instead of truncating its length to a negative/garbage value.
-    if (text.size() > static_cast<size_t>(INT_MAX)) return;
-    HGDIOBJ old = SelectObject(dc, font);
+    if (!dc || text.size() > static_cast<size_t>(INT_MAX)) return;
+    // A failed CreateFontIndirect leaves font null; fall back to the
+    // stock GUI font instead of selecting/restoring an invalid handle.
+    HFONT effectiveFont = font ? font : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    HGDIOBJ old = SelectObject(dc, effectiveFont);
     SetTextColor(dc, color);
     SetBkMode(dc, TRANSPARENT);
     RECT rc = r;
@@ -188,8 +195,9 @@ void DrawLabel(HDC dc, const std::wstring& text, const RECT& r, HFONT font, COLO
 }
 
 SIZE MeasureText(HDC dc, const std::wstring& text, HFONT font) {
-    if (text.size() > static_cast<size_t>(INT_MAX)) return SIZE{};
-    HGDIOBJ old = SelectObject(dc, font);
+    if (!dc || text.size() > static_cast<size_t>(INT_MAX)) return SIZE{};
+    HFONT effectiveFont = font ? font : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    HGDIOBJ old = SelectObject(dc, effectiveFont);
     SIZE size{};
     GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
     SelectObject(dc, old);
