@@ -13,6 +13,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -130,10 +131,14 @@ bool WriteStartupEntry(bool enabled) {
     bool ok = true;
     if (enabled) {
         std::wstring command = L"\"" + ExePath() + L"\" --tray";
-        LONG result = RegSetValueExW(key, kRunValue, 0, REG_SZ,
-                                     reinterpret_cast<const BYTE*>(command.c_str()),
-                                     static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-        ok = result == ERROR_SUCCESS;
+        // RegSetValueExW takes a DWORD byte count: refuse a command whose
+        // byte length cannot be represented instead of truncating it.
+        if (command.size() + 1 <= std::numeric_limits<DWORD>::max() / sizeof(wchar_t)) {
+            LONG result = RegSetValueExW(key, kRunValue, 0, REG_SZ,
+                                          reinterpret_cast<const BYTE*>(command.c_str()),
+                                          static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+            ok = result == ERROR_SUCCESS;
+        }
     } else {
         LONG result = RegDeleteValueW(key, kRunValue);
         ok = result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;

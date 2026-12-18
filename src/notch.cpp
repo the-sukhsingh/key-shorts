@@ -1441,7 +1441,7 @@ void ComputeTintForArt() {
 COLORREF ScaleColor(COLORREF color, double factor) {
     auto channel = [&](COLORREF value) {
         int scaled = static_cast<int>(value * factor);
-        return static_cast<BYTE>(scaled > 255 ? 255 : scaled);
+        return static_cast<BYTE>(std::clamp(scaled, 0, 255));
     };
     return RGB(channel(GetRValue(color)), channel(GetGValue(color)), channel(GetBValue(color)));
 }
