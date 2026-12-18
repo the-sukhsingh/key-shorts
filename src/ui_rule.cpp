@@ -589,12 +589,8 @@ INT_PTR CALLBACK RuleDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM
             UpdateTypeFields(dialog);
             return TRUE;
         }
-        if (notification == EN_SETFOCUS || notification == EN_KILLFOCUS) {
-            HWND edit = reinterpret_cast<HWND>(lParam);
-            InvalidateWell(dialog, WellFor(edit));
-            return TRUE;
-        }
-        if (notification == EN_CHANGE) {
+        if (notification == EN_SETFOCUS || notification == EN_KILLFOCUS ||
+            notification == EN_CHANGE) {
             HWND edit = reinterpret_cast<HWND>(lParam);
             InvalidateWell(dialog, WellFor(edit));
             return TRUE;

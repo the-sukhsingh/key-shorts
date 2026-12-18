@@ -79,8 +79,7 @@ void PaintButton(HWND hwnd, ButtonData* data) {
 
     switch (data->style) {
     case ButtonStyle::Primary:
-        fill = !enabled ? theme::kRaised
-                        : down ? theme::kTextMuted : hot ? theme::kText : theme::kText;
+        fill = !enabled ? theme::kRaised : down ? theme::kTextMuted : theme::kText;
         textColor = enabled ? theme::kBg : theme::kTextMuted;
         break;
     case ButtonStyle::Secondary:

@@ -402,6 +402,7 @@ LRESULT CALLBACK InputEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lP
         }
     }
     WNDPROC old = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!old) return DefWindowProcW(hwnd, message, wParam, lParam);
     return CallWindowProcW(old, hwnd, message, wParam, lParam);
 }
 
@@ -460,7 +461,7 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 
 void ShowNotchInput(int kind, const wchar_t* hint, const wchar_t* initial) {
     g_inputKind = kind;
-    g_inputHint = hint;
+    g_inputHint = hint ? hint : L"";
     HINSTANCE inst = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(g_notch.hwnd, GWLP_HINSTANCE));
     static bool registered = false;
     if (!registered) {
@@ -559,6 +560,7 @@ void EndClipEdit(bool commit) {
 LRESULT CALLBACK ClipKeyHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && lParam != 0 && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
         auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
+        if (!k) return CallNextHookEx(g_clipKeyHook, nCode, wParam, lParam);
         DWORD vk = k->vkCode;
         if (vk == VK_RETURN) {
             EndClipEdit(true);
@@ -1142,8 +1144,8 @@ void DrawTransportGlyph(HDC dc, const RECT& rect, int kind, COLORREF color) {
         g.FillPolygon(&brush, pts, 3);
         return;
     }
-    int left = kind == 0 ? cx - S(8) : cx - S(8);
-    int right = kind == 0 ? cx + S(8) : cx + S(8);
+    int left = cx - S(8);
+    int right = cx + S(8);
     if (kind == 0) {
         g.FillRectangle(&brush, left, cy - halfH, barW, halfH * 2);
         Gdiplus::Point pts[3] = {Gdiplus::Point(right, cy - halfH), Gdiplus::Point(right, cy + halfH),
@@ -2815,13 +2817,14 @@ void HandleInputDone(int kind, const std::wstring& rawText) {
 }
 
 int GetEncoderClsid(const wchar_t* mime, CLSID* clsid) {
+    if (!mime || !clsid) return -1;
     UINT count = 0, size = 0;
     if (Gdiplus::GetImageEncodersSize(&count, &size) != Gdiplus::Ok || size == 0) return -1;
     std::vector<BYTE> buffer(size);
     Gdiplus::ImageCodecInfo* info = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
     if (Gdiplus::GetImageEncoders(count, size, info) != Gdiplus::Ok) return -1;
     for (UINT i = 0; i < count; ++i) {
-        if (wcscmp(info[i].MimeType, mime) == 0) {
+        if (info[i].MimeType && wcscmp(info[i].MimeType, mime) == 0) {
             *clsid = info[i].Clsid;
             return static_cast<int>(i);
         }
