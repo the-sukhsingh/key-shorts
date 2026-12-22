@@ -1337,10 +1337,16 @@ void DrawCollapsed(HDC dc, int width, int height) {
 // ---------------------------------------------------------------------------
 // Action registration: painters register clickable rects; HitTest walks this
 // list in reverse so small buttons drawn over rows win.
+// Offset applied to registered rects while the Home panel is laid out at its
+// fixed final size and slid inside the animating pill (see RenderNotch).
+int g_paintOffX = 0;
+int g_paintOffY = 0;
+
 int RegAction(const RECT& rect, int kind, int param = 0) {
     if (rect.right <= rect.left || rect.bottom <= rect.top) return -1;
     ActionRect a;
     a.rect = rect;
+    OffsetRect(&a.rect, g_paintOffX, g_paintOffY);
     a.kind = kind;
     a.param = param;
     g_notch.actions.push_back(a);
@@ -1623,6 +1629,7 @@ void PaintHome(HDC dc, int width, int height) {
     RECT durR{width - pad - S(64), progY - S(3), width - pad, progY + S(13)};
     RECT progress{pad + S(68), progY + S(3), width - pad - S(68), progY + S(7)};
     g_notch.progressRect = progress;
+    OffsetRect(&g_notch.progressRect, g_paintOffX, g_paintOffY);
     theme::FillRound(dc, progress, S(2), RGB(0x2C, 0x2C, 0x2C));
     RegAction(progress, A_Progress, 0);
     if (drawFrac > 0.0) {
@@ -1806,15 +1813,32 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0, int dstY = 0) {
     HRGN clip = ShapeRegion(rc.right, rc.bottom, bottomRadius, radiusL, radiusR, 6);
     if (clip) SelectClipRgn(memory, clip);
 
+    // The Home panel is laid out once at its final size and anchored to the
+    // bottom-center of the pill, so while the pill springs open/closed (and
+    // overshoots) the controls stay still on screen and are merely revealed
+    // by the clip, instead of re-laying out every frame (the jitter).
+    auto paintHomeFixed = [&]() {
+        SizeWH full = ExpandedSize();
+        int pw = static_cast<int>(std::lround(full.w));
+        int ph = static_cast<int>(std::lround(full.h));
+        g_paintOffX = (rc.right - pw) / 2;
+        g_paintOffY = rc.bottom - ph;
+        SetViewportOrgEx(memory, g_paintOffX, g_paintOffY, nullptr);
+        PaintHome(memory, pw, ph);
+        SetViewportOrgEx(memory, 0, 0, nullptr);
+        g_paintOffX = 0;
+        g_paintOffY = 0;
+    };
+
     g_notch.actions.clear();
     if (!g_notch.expanded && f < 0.55) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else if (g_notch.expanded && f >= 0.55) {
-        PaintHome(memory, rc.right, rc.bottom);
+        paintHomeFixed();
     } else if (g_notch.expanded) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else {
-        PaintHome(memory, rc.right, rc.bottom);
+        paintHomeFixed();
     }
 
     RestoreDC(memory, saved);
