@@ -910,7 +910,7 @@ CompactInfo GetCompactInfo() {
 
 SizeWH CollapsedSize() {
     // Fixed outer width keeps the island steady as titles, timers and toasts change.
-    return {static_cast<double>(S(180)), static_cast<double>(S(kCollapsedH))};
+    return {static_cast<double>(S(204)), static_cast<double>(S(kCollapsedH))};
 }
 
 double ExpandedWidth();
@@ -1151,41 +1151,24 @@ void DrawTransportGlyph(HDC dc, const RECT& rect, int kind, COLORREF color) {
 
 COLORREF ScaleColor(COLORREF color, double factor);
 
-void DrawEqGlow(HDC dc, int x, int cy, bool playing) {
-    if (!g_notch.music.hasTint) return;
-    int cx = x + EqWidth() / 2;
-    int rx = S(26);
-    int ry = S(17);
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Gdiplus::GraphicsPath ellipse;
-    ellipse.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
-    Gdiplus::PathGradientBrush glowBrush(&ellipse);
-    COLORREF tint = g_notch.music.tintMid;
-    Gdiplus::Color center(static_cast<BYTE>(playing ? 55 : 12),
-                          static_cast<BYTE>(tint & 0xFF), static_cast<BYTE>((tint >> 8) & 0xFF),
-                          static_cast<BYTE>((tint >> 16) & 0xFF));
-    Gdiplus::Color surround(0, 0, 0, 0);
-    int count = 1;
-    glowBrush.SetCenterColor(center);
-    glowBrush.SetSurroundColors(&surround, &count);
-    g.FillPath(&glowBrush, &ellipse);
-}
-
 void DrawEqBars(HDC dc, int x, int cy, bool playing) {
     constexpr int kBars = 5;
-    // Frozen waveform shown while paused: calm, clearly still, unlike the
-    // tiny ascending stubs that made it look broken.
-    constexpr double kFrozen[kBars] = {0.34, 0.72, 0.44, 0.88, 0.55};
-    int barW = S(2);
-    int gap = S(2);
-    int maxH = S(13);
-    int minH = S(3);
+    // Calm frozen waveform while paused; gentle arched envelope while playing.
+    constexpr double kFrozen[kBars] = {0.28, 0.62, 0.42, 0.78, 0.46};
+    constexpr double kEnvelope[kBars] = {0.68, 0.92, 1.00, 0.88, 0.64};
+    float eqW = static_cast<float>(EqWidth());
+    float barW = std::max(1.5f, eqW * 0.115f);
+    float stepX = (eqW - barW) / static_cast<float>(kBars - 1);
+    float maxH = static_cast<float>(S(13));
+    float minH = static_cast<float>(S(3));
     double t = static_cast<double>(GetTickCount64()) / 1000.0;
 
-    COLORREF gradientStart = g_notch.music.hasTint ? g_notch.music.tintBright : RGB(0xC7, 0xDB, 0xFE);
-    COLORREF gradientEnd =
-        g_notch.music.hasTint ? g_notch.music.tintMid : theme::kAccentPressed;
+    COLORREF gradientStart = g_notch.music.hasTint
+                                 ? LerpColor(g_notch.music.tintBright, RGB(0xF2, 0xF2, 0xF4), 0.30)
+                                 : RGB(0xD8, 0xE2, 0xF5);
+    COLORREF gradientEnd = g_notch.music.hasTint
+                               ? LerpColor(g_notch.music.tintMid, RGB(0xF2, 0xF2, 0xF4), 0.18)
+                               : theme::kAccent;
 
     // Ease displayed heights toward their targets with a dt-corrected
     // exponential step: dropped/coalesced timer frames then glide instead
@@ -1197,31 +1180,39 @@ void DrawEqBars(HDC dc, int x, int cy, bool playing) {
     if (dt > 0.1) dt = 0.1;
     double step = 1.0 - std::exp(-dt * 14.0);
 
+    // Floating-point capsule layout keeps all bars strictly inside EqWidth()
+    // at every DPI (integer S(2) rounded up at 125% DPI and overflowed).
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     for (int i = 0; i < kBars; ++i) {
         double v;
         if (playing) {
-            double bounce = std::sin(t * (4.2 + i * 0.85) + i * 1.7);
-            double shimmer = std::sin(t * 7.0 + i * 2.3);
-            v = 0.55 + 0.26 * bounce + 0.12 * shimmer;
-            if (v < 0.22) v = 0.22;
+            double bounce = std::sin(t * (4.4 + i * 0.9) + i * 1.7);
+            double shimmer = std::sin(t * 7.2 + i * 2.3);
+            v = (0.52 + 0.30 * bounce + 0.14 * shimmer) * kEnvelope[i];
+            if (v < 0.20) v = 0.20;
             if (v > 1.0) v = 1.0;
-            v = std::pow(v, 1.25);
+            v = std::pow(v, 1.2);
         } else {
             v = kFrozen[i];
         }
         g_notch.eqCur[i] += (v - g_notch.eqCur[i]) * step;
         v = g_notch.eqCur[i];
-        int hgt = minH + static_cast<int>(v * static_cast<double>(maxH - minH));
-        int bx = x + i * (barW + gap);
-        int by = cy - hgt / 2;
+        float hgt = minH + static_cast<float>(v) * (maxH - minH);
+        float bx = static_cast<float>(x) + static_cast<float>(i) * stepX;
+        float by = static_cast<float>(cy) - hgt * 0.5f;
+        float d = std::min(barW, hgt);
 
-        RECT bar{bx, by, bx + barW, by + hgt};
-        COLORREF color = LerpColor(gradientStart, gradientEnd,
-                                   static_cast<double>(i) / static_cast<double>(kBars - 1));
-        if (!playing) {
-            color = ScaleColor(LerpColor(color, RGB(0x35, 0x3B, 0x46), 0.72), 0.85);
-        }
-        theme::FillRound(dc, bar, barW / 2, color);
+        COLORREF color = playing
+                             ? LerpColor(gradientStart, gradientEnd,
+                                         static_cast<double>(i) / static_cast<double>(kBars - 1))
+                             : RGB(0x6E, 0x6E, 0x76);
+        Gdiplus::GraphicsPath pill;
+        pill.AddArc(bx, by, d, d, 180.0f, 180.0f);
+        pill.AddArc(bx, by + hgt - d, d, d, 0.0f, 180.0f);
+        pill.CloseFigure();
+        Gdiplus::SolidBrush brush(ToGdiColor(color));
+        g.FillPath(&brush, &pill);
     }
 }
 
@@ -1301,9 +1292,9 @@ void DrawCollapsed(HDC dc, int width, int height) {
         RECT thumb{artCx - art / 2, artCy - art / 2, artCx - art / 2 + art,
                    artCy - art / 2 + art};
         DrawArt(dc, thumb);
-        x = thumb.right + S(12);
-        int rightX = width - edgePad - EqWidth();
-        int textRight = rightX - S(12);
+        x = thumb.right + S(10);
+        int rightX = width - S(12) - EqWidth();
+        int textRight = rightX - S(10);
         if (!info.timerText.empty()) {
             int chipW = S(48);
             RECT timerChip{rightX - S(8) - chipW, cy - S(9), rightX - S(8), cy + S(9)};
@@ -1313,10 +1304,9 @@ void DrawCollapsed(HDC dc, int width, int height) {
                            g_notch.cText, 1);
             textRight = timerChip.left - S(8);
         }
-        DrawEqGlow(dc, rightX, cy, g_notch.music.playing);
         DrawEqBars(dc, rightX, cy, g_notch.music.playing);
         DrawNotchLabel(dc, info.text, RECT{x, 0, textRight, height},
-                       g_notch.calmMetaBold, g_notch.cText, 1);
+                       g_notch.calmMeta, theme::kText, 1);
         return;
     }
     if (info.dot) {
@@ -1504,7 +1494,12 @@ void DrawArt(HDC dc, const RECT& rect) {
             g.DrawImage(g_notch.music.art, dest, sx, sy, side, side, Gdiplus::UnitPixel);
         }
         } // RoundedClipGuard restores the DC clip here
-        theme::StrokeRound(dc, rect, artRad, g_notch.cHairline);
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::GraphicsPath ring;
+        AddRoundPath(ring, rect, artRad);
+        Gdiplus::Pen pen(Gdiplus::Color(30, 255, 255, 255), 1.0f);
+        g.DrawPath(&pen, &ring);
         return;
     }
     theme::FillRound(dc, rect, artRad, g_notch.cRaised);
@@ -1770,10 +1765,9 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0, int dstY = 0) {
         COLORREF topC = g_notch.cPillTop;
         COLORREF botC = g_notch.cPillBottom;
         if (g_notch.music.hasTint) {
-            // Keep a visible trace of the album palette in the compact pill;
-            // increase it gently as the surface expands.
-            const double topTint = 0.36 + 0.19 * f;
-            const double bottomTint = 0.22 + 0.15 * f;
+            // Subtle whisper of the album palette over pure black obsidian.
+            const double topTint = 0.20 + 0.12 * f;
+            const double bottomTint = 0.08 + 0.10 * f;
             topC = LerpColor(g_notch.cPillTop, g_notch.music.tintTop, topTint);
             botC = LerpColor(g_notch.cPillBottom, g_notch.music.tintBottom, bottomTint);
         }
@@ -1796,7 +1790,7 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0, int dstY = 0) {
         // with the album tint or the background. The bottom stays flush and
         // unstroked (both paths end 2px below the surface).
         {
-            Gdiplus::SolidBrush outlineBrush(ToGdiColor(RGB(0x44, 0x44, 0x4C)));
+            Gdiplus::SolidBrush outlineBrush(ToGdiColor(theme::kHairline));
             g.FillPath(&outlineBrush, &path);
             Gdiplus::GraphicsPath inner;
             int innerBottom = std::max(0, bottomRadius - 1);
