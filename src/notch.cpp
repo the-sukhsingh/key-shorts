@@ -1812,40 +1812,14 @@ void RenderNotch(HDC dc, int width, int height, int dstX = 0, int dstY = 0) {
     HRGN clip = ShapeRegion(rc.right, rc.bottom, bottomRadius, radiusL, radiusR, 6);
     if (clip) SelectClipRgn(memory, clip);
 
-    auto drawGlow = [&]() {
-        if (!g_notch.music.hasTint ||
-            g_notch.animating) return; // glow is ambient dressing; skip mid-morph
-        int cx = S(80);
-        int cy = S(90);
-        int rx = S(180);
-        int ry = S(130);
-        Gdiplus::Graphics g(memory);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::GraphicsPath ellipse;
-        ellipse.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
-        Gdiplus::PathGradientBrush glowBrush(&ellipse);
-        COLORREF tint = g_notch.music.tintMid;
-        Gdiplus::Color center(static_cast<BYTE>(65.0 * f),
-                              static_cast<BYTE>(tint & 0xFF),
-                              static_cast<BYTE>((tint >> 8) & 0xFF),
-                              static_cast<BYTE>((tint >> 16) & 0xFF));
-        Gdiplus::Color surround(0, 0, 0, 0);
-        int count = 1;
-        glowBrush.SetCenterColor(center);
-        glowBrush.SetSurroundColors(&surround, &count);
-        g.FillPath(&glowBrush, &ellipse);
-    };
-
     g_notch.actions.clear();
     if (!g_notch.expanded && f < 0.55) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else if (g_notch.expanded && f >= 0.55) {
-        drawGlow();
         PaintHome(memory, rc.right, rc.bottom);
     } else if (g_notch.expanded) {
         DrawCollapsed(memory, rc.right, rc.bottom);
     } else {
-        drawGlow();
         PaintHome(memory, rc.right, rc.bottom);
     }
 
